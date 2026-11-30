@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="yue-Hant-HK">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'">
+  <title>SlideTag Studio｜傳相</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./studio.css">
+  <script type="module" src="./studio.js"></script>
+</head>
+<body>
+  <main class="workspace">
+    <header class="masthead">
+      <h1>SlideTag Studio</h1>
+    </header>
+    <div class="workspace-grid">
+      <section class="panel preview-panel" aria-labelledby="preview-title">
+        <div class="panel-heading">
+          <h2 id="preview-title">電子紙預覽</h2>
+        </div>
+        <div class="screen-frame">
+          <canvas id="preview" width="240" height="240" aria-label="所選相片嘅六色電子紙預覽"></canvas>
+          <p id="empty">加入相片後，就會喺呢度預覽。</p>
+        </div>
+        <p id="preview-name" hidden></p>
+      </section>
+      <div class="right-column">
+        <section class="panel slides-panel" aria-labelledby="slides-title">
+          <div class="panel-heading">
+            <h2 id="slides-title">相片</h2>
+            <span id="slide-count">0 / 12 張</span>
+          </div>
+          <div class="actions">
+            <label class="button primary file-button">加相 <input id="photos" type="file" multiple accept="image/*" aria-label="加相"></label>
+            <button id="pattern" type="button">加測試圖</button>
+          </div>
+          <p id="photo-status" role="status"></p>
+          <ol id="slides" aria-label="相片播放次序"></ol>
+          <div id="slide-actions" class="actions" hidden>
+            <button id="earlier" type="button">移前</button>
+            <button id="later" type="button">移後</button>
+            <button id="remove" type="button">移除</button>
+          </div>
+        </section>
+        <section class="panel bluetooth-panel" aria-labelledby="bluetooth-title">
+          <div class="panel-heading">
+            <h2 id="bluetooth-title">藍牙傳相</h2>
+          </div>
+          <div class="actions">
+            <button id="choose" type="button" disabled>揀裝置</button>
+            <button id="check" type="button" disabled hidden>連接 SlideTag</button>
+            <button id="disconnect" type="button" disabled hidden>斷開連線</button>
+          </div>
+          <p id="connection-status" role="status">檢查藍牙支援中…</p>
+          <label id="approval" class="confirmation" hidden><input id="replacement" type="checkbox" disabled> <span>我確認係自己部 SlideTag，同意更換機內所有相片。</span></label>
+          <button id="send" type="button" class="primary" disabled>傳相</button>
+          <progress id="transfer-progress" aria-label="傳送進度" hidden></progress>
+          <p id="transfer-status" role="status"></p>
+          <details class="advanced">
+            <summary>進階設定</summary>
+            <button id="choose-original" type="button" disabled>搜尋 MS01 裝置</button>
+            <label class="setting">藍牙分段大小
+              <select id="chunk">
+                <option value="180">180 位元組</option>
+                <option value="100">100 位元組</option>
+                <option value="20">20 位元組</option>
+              </select>
+            </label>
+          </details>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

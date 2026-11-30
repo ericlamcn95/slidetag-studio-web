@@ -1,0 +1,72 @@
+:root {
+  color-scheme: dark;
+  color: #eef1f8;
+  background: #111723;
+  font-family: "Segoe UI", "Microsoft JhengHei", "PingFang HK", system-ui, sans-serif;
+  --panel: #1a2232;
+  --line: #354155;
+  --muted: #b1bdd1;
+  --accent: #a6efdc;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+.workspace { width: min(100% - 2rem, 70rem); margin: 2.5rem auto 3rem; }
+.masthead { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin-bottom: 1.5rem; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.7rem); line-height: 1.04; letter-spacing: -.055em; }
+h2 { font-size: 1.125rem; }
+p { line-height: 1.5; }
+.masthead a { color: var(--accent); white-space: nowrap; text-underline-offset: .22em; }
+.workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 1rem; align-items: start; }
+.right-column { display: grid; gap: 1rem; }
+.panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: .875rem; padding: 1.1rem; }
+.panel-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; margin-bottom: .9rem; }
+.panel-heading span, #photo-status, #connection-status, #transfer-status { font-size: .9375rem; color: var(--muted); }
+.screen-frame {
+  position: relative; display: grid; place-items: center; margin: 0 auto;
+  width: min(100%, 23rem); aspect-ratio: 1; border: clamp(.8rem, 3vw, 1.8rem) solid #d8dee8;
+  border-radius: .65rem; background: #e5e6de; color: #344256; overflow: hidden;
+}
+.screen-frame canvas { display: block; width: 100%; aspect-ratio: 1; image-rendering: pixelated; }
+#empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 1rem; background: #e5e6de; }
+#preview-name { overflow-wrap: anywhere; margin-top: .75rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+button, .button, select {
+  min-height: 2.75rem; display: inline-flex; align-items: center; justify-content: center;
+  color: inherit; background: #242e40; border: 1px solid var(--line); border-radius: .45rem;
+  padding: .55rem .8rem; font: inherit; font-size: .9375rem; font-weight: 600;
+}
+button:enabled, .file-button { cursor: pointer; }
+button:disabled, select:disabled, .file-button:has(input:disabled) { opacity: .5; cursor: default; }
+button:enabled:hover, .file-button:hover { border-color: var(--accent); }
+.primary { background: var(--accent); border-color: var(--accent); color: #102a2a; }
+.file-button { position: relative; }
+.file-button input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: inherit; }
+:focus-visible, .file-button:has(input:focus-visible) { outline: 2px solid #f4cf71; outline-offset: 3px; }
+#slides { display: grid; gap: .4rem; list-style: none; padding: 0; margin: .75rem 0; }
+#slides:empty { margin: 0; }
+#slides button { width: 100%; justify-content: flex-start; text-align: left; overflow-wrap: anywhere; }
+#slides button[aria-current="true"] { background: #243b47; border-color: var(--accent); }
+.setting { display: flex; align-items: center; gap: .75rem; margin-top: .85rem; }
+.advanced { margin-top: 1rem; color: var(--muted); }
+.advanced summary { cursor: pointer; width: fit-content; }
+.advanced > button { margin-top: .65rem; }
+#send { margin-top: .75rem; }
+.confirmation + #send { margin-top: 0; }
+.confirmation[hidden] + #send { margin-top: .75rem; }
+.confirmation { display: flex; align-items: flex-start; gap: .6rem; margin: 1rem 0 .8rem; line-height: 1.45; }
+.confirmation input { accent-color: var(--accent); width: 1.15rem; height: 1.15rem; flex: none; margin: .15rem 0 0; }
+#transfer-progress { display: block; width: 100%; margin: .8rem 0 .35rem; accent-color: var(--accent); }
+#transfer-status:not(:empty) { margin-top: .55rem; }
+
+@media (max-width: 47rem) {
+  .workspace { margin-top: 1.25rem; }
+  .workspace-grid { grid-template-columns: minmax(0, 1fr); }
+  .screen-frame { width: min(100%, 18rem); }
+}
+@media (max-width: 27rem) {
+  .masthead { align-items: start; flex-direction: column; }
+  .panel { padding: .85rem; }
+}
