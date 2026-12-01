@@ -22,10 +22,17 @@ const controls = {
   choose: el('choose'), chooseOriginal: el('choose-original'), check: el('check'), disconnect: el('disconnect'),
   replacement: el('replacement'), chunk: el('chunk'), send: el('send'),
 };
-const preview = el('preview').getContext('2d');
+const previewCanvas = el('preview');
+const preview = previewCanvas.getContext('2d');
+const overview = el('crop-overview').getContext('2d');
+const cropCenter = el('crop-center');
+const sampleCanvas = document.createElement('canvas');
+const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
 const scanAvailable = window.isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const slides = [];
 let selected = -1;
+let cropSource;
+let drag;
 let device;
 let imageLink;
 let controller;
@@ -50,7 +57,11 @@ function updateControls() {
   controls.replacement.disabled = busy || !ready || slides.length === 0;
   el('approval').hidden = !ready || slides.length === 0;
   controls.chunk.disabled = busy;
-  controls.send.disabled = controls.replacement.disabled || !controls.replacement.checked;
+  controls.send.disabled = controls.replacement.disabled || !controls.replacement.checked || Boolean(drag);
+  const editable = Boolean(cropSource?.bitmap) && !busy;
+  previewCanvas.classList.toggle('is-editable', editable);
+  previewCanvas.tabIndex = editable ? 0 : -1;
+  cropCenter.disabled = !editable;
   for (const button of el('slides').querySelectorAll('button')) button.disabled = busy;
 }
 
@@ -75,15 +86,18 @@ function renderSlides() {
   el('slide-actions').hidden = !current;
   el('preview-name').textContent = current?.name ?? '';
   el('preview-name').hidden = !current;
-  if (current) {
-    const frame = preview.createImageData(SIZE, SIZE);
-    current.pixels.forEach((code, index) => {
-      frame.data.set(displayInk.get(code), index * 4);
-      frame.data[index * 4 + 3] = 255;
-    });
-    preview.putImageData(frame, 0, 0);
-  }
+  if (current) drawPreview(current.pixels);
+  syncCropSource(current);
   updateControls();
+}
+
+function drawPreview(pixels) {
+  const frame = preview.createImageData(SIZE, SIZE);
+  pixels.forEach((code, index) => {
+    frame.data.set(displayInk.get(code), index * 4);
+    frame.data[index * 4 + 3] = 255;
+  });
+  preview.putImageData(frame, 0, 0);
 }
 
 function deckChanged() {
@@ -104,38 +118,177 @@ function chooseInk(red, green, blue) {
   return closest;
 }
 
+function sampleCrop(bitmap, { x, y, side }, size) {
+  if (sampleCanvas.width !== size || sampleCanvas.height !== size) {
+    sampleCanvas.width = sampleCanvas.height = size;
+  }
+  sampleContext.fillStyle = '#fff';
+  sampleContext.fillRect(0, 0, size, size);
+  sampleContext.imageSmoothingQuality = 'high';
+  sampleContext.drawImage(bitmap, x, y, side, side, 0, 0, size, size);
+  const colors = sampleContext.getImageData(0, 0, size, size).data;
+  return Uint8Array.from({ length: size * size }, (_, index) => {
+    const offset = index * 4;
+    return chooseInk(colors[offset], colors[offset + 1], colors[offset + 2]);
+  });
+}
+
+function encodeCrop(bitmap, crop) {
+  for (const size of sampleSizes) {
+    const indexed = sampleCrop(bitmap, crop, size);
+    const pixels = size === SIZE ? indexed : Uint8Array.from({ length: SIZE * SIZE }, (_, index) => {
+      const x = Math.floor((index % SIZE) * size / SIZE);
+      const y = Math.floor(Math.floor(index / SIZE) * size / SIZE);
+      return indexed[y * size + x];
+    });
+    const image = encodeImage(pixels, 4096);
+    if (image.length <= MAX_SLIDE_BYTES) return { pixels, image, reduced: size < SIZE };
+  }
+  throw new Error('相片太大，未能縮到 SlideTag 可接收嘅大小。');
+}
+
 async function preparePhoto(file) {
   const bitmap = await createImageBitmap(file);
   try {
-    const canvas = document.createElement('canvas');
     const side = Math.min(bitmap.width, bitmap.height);
-    const left = (bitmap.width - side) / 2;
-    const top = (bitmap.height - side) / 2;
-    for (const size of sampleSizes) {
-      canvas.width = canvas.height = size;
-      const context = canvas.getContext('2d', { willReadFrequently: true });
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, size, size);
-      context.imageSmoothingQuality = 'high';
-      context.drawImage(bitmap, left, top, side, side, 0, 0, size, size);
-      const colors = context.getImageData(0, 0, size, size).data;
-      const indexed = Uint8Array.from({ length: size * size }, (_, index) => {
-        const offset = index * 4;
-        return chooseInk(colors[offset], colors[offset + 1], colors[offset + 2]);
-      });
-      const pixels = Uint8Array.from({ length: SIZE * SIZE }, (_, index) => {
-        const x = Math.floor((index % SIZE) * size / SIZE);
-        const y = Math.floor(Math.floor(index / SIZE) * size / SIZE);
-        return indexed[y * size + x];
-      });
-      const image = encodeImage(pixels, 4096);
-      if (image.length <= MAX_SLIDE_BYTES) return { name: file.name, pixels, image, reduced: size < SIZE };
-    }
-    throw new Error('相片太大，未能縮到 SlideTag 可接收嘅大小。');
+    const maxX = bitmap.width - side;
+    const maxY = bitmap.height - side;
+    const crop = { x: maxX / 2, y: maxY / 2, side, maxX, maxY };
+    return { name: file.name, file: maxX || maxY ? file : undefined, crop, ...encodeCrop(bitmap, crop) };
   } finally {
     bitmap.close();
   }
 }
+
+async function syncCropSource(slide) {
+  if (slide === cropSource?.slide) return;
+  drag = undefined;
+  cropSource?.bitmap?.close();
+  cropSource = undefined;
+  el('crop-controls').hidden = true;
+  if (!slide?.file) return;
+
+  const source = { slide };
+  cropSource = source;
+  try {
+    // Keep only the selected photo decoded. The deck retains the original files for later edits.
+    const bitmap = await createImageBitmap(slide.file);
+    if (source !== cropSource) {
+      bitmap.close();
+      return;
+    }
+    source.bitmap = bitmap;
+    const horizontal = Boolean(slide.crop.maxX);
+    previewCanvas.dataset.cropAxis = horizontal ? 'x' : 'y';
+    el('crop-hint').textContent = `${horizontal ? '左右' : '上下'}拖拉預覽，或者用方向鍵調整。方框內嘅部分會保留。`;
+    drawCropOverview(source, slide.crop);
+    el('crop-controls').hidden = false;
+  } catch {
+    if (source === cropSource) el('photo-status').textContent = '未能開啟原相調整位置，已保留現有裁相。';
+  }
+  updateControls();
+}
+
+function drawCropOverview({ bitmap }, { x, y, side }) {
+  const { width, height } = overview.canvas;
+  const scale = Math.min(width / bitmap.width, height / bitmap.height);
+  const imageWidth = bitmap.width * scale;
+  const imageHeight = bitmap.height * scale;
+  const left = (width - imageWidth) / 2;
+  const top = (height - imageHeight) / 2;
+  const cropLeft = left + x * scale;
+  const cropTop = top + y * scale;
+  const cropSize = side * scale;
+  overview.clearRect(0, 0, width, height);
+  overview.fillStyle = '#fff';
+  overview.fillRect(left, top, imageWidth, imageHeight);
+  overview.drawImage(bitmap, left, top, imageWidth, imageHeight);
+  overview.beginPath();
+  overview.rect(left, top, imageWidth, imageHeight);
+  overview.rect(cropLeft, cropTop, cropSize, cropSize);
+  overview.fillStyle = 'rgba(17, 23, 35, .65)';
+  overview.fill('evenodd');
+  overview.strokeStyle = '#fff';
+  overview.strokeRect(cropLeft, cropTop, cropSize, cropSize);
+}
+
+function moveCrop(crop, dx, dy) {
+  return {
+    ...crop,
+    x: Math.min(crop.maxX, Math.max(0, crop.x + dx)),
+    y: Math.min(crop.maxY, Math.max(0, crop.y + dy)),
+  };
+}
+
+function saveCrop(crop) {
+  const { slide, bitmap } = cropSource;
+  if (crop.x !== slide.crop.x || crop.y !== slide.crop.y) {
+    try {
+      Object.assign(slide, encodeCrop(bitmap, crop), { crop });
+      controls.replacement.checked = false;
+    } catch {
+      el('photo-status').textContent = '未能轉換新裁相，已保留原先嘅位置。';
+    }
+  }
+  drawPreview(slide.pixels);
+  drawCropOverview(cropSource, slide.crop);
+  updateControls();
+}
+
+function draggedCrop(event, start) {
+  const { width, height } = previewCanvas.getBoundingClientRect();
+  return moveCrop(start.crop,
+    (start.x - event.clientX) * start.crop.side / width,
+    (start.y - event.clientY) * start.crop.side / height);
+}
+
+previewCanvas.addEventListener('pointerdown', (event) => {
+  if (busy || !cropSource?.bitmap || drag || event.button !== 0) return;
+  previewCanvas.setPointerCapture(event.pointerId);
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, crop: cropSource.slide.crop };
+  updateControls();
+});
+
+previewCanvas.addEventListener('pointermove', (event) => {
+  if (drag?.id !== event.pointerId || busy) return;
+  const active = drag;
+  active.next = draggedCrop(event, active);
+  if (active.framePending) return;
+  active.framePending = true;
+  requestAnimationFrame(() => {
+    if (drag !== active || busy) return;
+    active.framePending = false;
+    drawPreview(sampleCrop(cropSource.bitmap, active.next, SIZE));
+    drawCropOverview(cropSource, active.next);
+  });
+});
+
+function endDrag(event) {
+  if (drag?.id !== event.pointerId) return;
+  const active = drag;
+  drag = undefined;
+  saveCrop(event.type === 'pointerup' && !busy ? draggedCrop(event, active) : active.crop);
+}
+
+previewCanvas.addEventListener('pointerup', endDrag);
+previewCanvas.addEventListener('pointercancel', endDrag);
+previewCanvas.addEventListener('lostpointercapture', endDrag);
+previewCanvas.addEventListener('keydown', (event) => {
+  const directions = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+  if (busy || drag || !cropSource?.bitmap || !Object.hasOwn(directions, event.key)) return;
+  const [dx, dy] = directions[event.key];
+  const { crop } = cropSource.slide;
+  if ((dx && !crop.maxX) || (dy && !crop.maxY)) return;
+  event.preventDefault();
+  const step = crop.side / 24;
+  saveCrop(moveCrop(crop, dx * step, dy * step));
+});
+
+cropCenter.addEventListener('click', () => {
+  if (busy || drag || !cropSource?.bitmap) return;
+  const { crop } = cropSource.slide;
+  saveCrop({ ...crop, x: crop.maxX / 2, y: crop.maxY / 2 });
+});
 
 controls.photos.addEventListener('change', async () => {
   if (busy) return;

@@ -20,10 +20,17 @@
           <h2 id="preview-title">電子紙預覽</h2>
         </div>
         <div class="screen-frame">
-          <canvas id="preview" width="240" height="240" aria-label="所選相片嘅六色電子紙預覽"></canvas>
+          <canvas id="preview" width="240" height="240" aria-label="所選相片嘅六色電子紙預覽" aria-describedby="crop-hint"></canvas>
           <p id="empty">加入相片後，就會喺呢度預覽。</p>
         </div>
         <p id="preview-name" hidden></p>
+        <div id="crop-controls" hidden>
+          <canvas id="crop-overview" width="260" height="120" role="img" aria-label="原相縮圖，淺色方框係會保留嘅範圍"></canvas>
+          <div class="crop-options">
+            <p id="crop-hint"></p>
+            <button id="crop-center" type="button">置中</button>
+          </div>
+        </div>
       </section>
       <div class="right-column">
         <section class="panel slides-panel" aria-labelledby="slides-title">
