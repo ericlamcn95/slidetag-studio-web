@@ -1,14 +1,10 @@
 import {
-  IMAGE_SERVICE, MAX_SLIDES, MAX_SLIDE_BYTES, SIZE, encodeImage, makeTestPixels,
+  IMAGE_SERVICE, MAX_SLIDES, MAX_SLIDE_BYTES, SIZE, encodeImage, imagePageCount, makeTestPixels,
   openImageInterface, sendSlideshow,
 } from './protocol.js';
 
-const inks = [
-  [0, 39, 33, 45], [1, 225, 230, 223], [2, 232, 196, 48],
-  [3, 169, 53, 52], [5, 70, 92, 165], [6, 66, 130, 88],
-];
-const displayInk = new Map(inks.map(([code, ...rgb]) => [code, rgb]));
-const sampleSizes = [240, 180, 144, 120, 96, 80, 64, 48, 32];
+import { PRESETS, processedRgba, renderSlide } from './render.js';
+
 const setupLabels = {
   'Image service discovery': '搵傳相服務',
   'Image write characteristic discovery': '搵傳相功能',
@@ -18,7 +14,7 @@ const setupLabels = {
 };
 const el = (id) => document.getElementById(id);
 const controls = {
-  photos: el('photos'), pattern: el('pattern'), earlier: el('earlier'), later: el('later'), remove: el('remove'),
+  photos: el('photos'), pattern: el('pattern'), detail: el('detail'), earlier: el('earlier'), later: el('later'), remove: el('remove'),
   choose: el('choose'), chooseOriginal: el('choose-original'), check: el('check'), disconnect: el('disconnect'),
   replacement: el('replacement'), chunk: el('chunk'), send: el('send'),
 };
@@ -26,7 +22,12 @@ const previewCanvas = el('preview');
 const preview = previewCanvas.getContext('2d');
 const overview = el('crop-overview').getContext('2d');
 const cropCenter = el('crop-center');
+const editForm = el('photo-edit');
+const compare = el('compare');
+const zoom = el('zoom');
+let renderWorker;
 const sampleCanvas = document.createElement('canvas');
+sampleCanvas.width = sampleCanvas.height = SIZE;
 const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
 const scanAvailable = window.isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const slides = [];
@@ -43,6 +44,7 @@ function updateControls() {
   const ready = Boolean(imageLink && device?.gatt?.connected);
   controls.photos.disabled = busy || full;
   controls.pattern.disabled = busy || full;
+  controls.detail.disabled = busy || full;
   controls.earlier.disabled = busy || selected <= 0;
   controls.later.disabled = busy || selected < 0 || selected >= slides.length - 1;
   controls.remove.disabled = busy || selected < 0;
@@ -62,6 +64,8 @@ function updateControls() {
   previewCanvas.classList.toggle('is-editable', editable);
   previewCanvas.tabIndex = editable ? 0 : -1;
   cropCenter.disabled = !editable;
+  editForm.disabled = !editable || Boolean(drag);
+  compare.disabled = !editable || Boolean(drag);
   for (const button of el('slides').querySelectorAll('button')) button.disabled = busy;
 }
 
@@ -86,18 +90,45 @@ function renderSlides() {
   el('slide-actions').hidden = !current;
   el('preview-name').textContent = current?.name ?? '';
   el('preview-name').hidden = !current;
-  if (current) drawPreview(current.pixels);
+  compare.checked = false;
+  el('render-info').hidden = !current;
+  if (current) {
+    showSelected(current);
+    if (current.source) syncEditors(current);
+  }
   syncCropSource(current);
   updateControls();
 }
 
 function drawPreview(pixels) {
-  const frame = preview.createImageData(SIZE, SIZE);
-  pixels.forEach((code, index) => {
-    frame.data.set(displayInk.get(code), index * 4);
-    frame.data[index * 4 + 3] = 255;
-  });
-  preview.putImageData(frame, 0, 0);
+  previewCanvas.setAttribute('aria-label', '所選相片嘅六色電子紙預覽');
+  preview.putImageData(new ImageData(processedRgba(pixels), SIZE, SIZE), 0, 0);
+}
+
+function showSelected(slide) {
+  if (compare.checked && cropSource?.bitmap && cropSource.slide === slide) {
+    drawOriginal(cropSource.bitmap, slide.crop);
+  } else {
+    drawPreview(slide.pixels);
+  }
+  const detail = slide.source
+    ? ` · ${slide.metric === 'oklab' ? 'Oklab' : 'RGB'} · RLE 權重 ${slide.lambda} · 抖色 ${Math.round(slide.strength * 100)}%`
+    : '';
+  el('render-info').textContent = `${slide.image.length.toLocaleString()} / ${MAX_SLIDE_BYTES.toLocaleString()} bytes · ${imagePageCount(slide.image.length)} 頁 · ${slide.resolution} × ${slide.resolution}${detail}`;
+}
+
+function syncEditors(slide) {
+  const { settings, preset, crop } = slide;
+  editForm.querySelector('#preset').value = preset;
+  for (const [key, value] of Object.entries(settings)) el(key).value = value;
+  zoom.value = crop.zoom;
+  updateValues();
+}
+
+function updateValues() {
+  for (const input of editForm.querySelectorAll('input[type="range"]')) {
+    el(`${input.id}-value`).value = input.value;
+  }
 }
 
 function deckChanged() {
@@ -105,56 +136,59 @@ function deckChanged() {
   renderSlides();
 }
 
-function chooseInk(red, green, blue) {
-  let closest = 0;
-  let best = Infinity;
-  for (const [code, r, g, b] of inks) {
-    const distance = (red - r) ** 2 + (green - g) ** 2 + (blue - b) ** 2;
-    if (distance < best) {
-      closest = code;
-      best = distance;
-    }
-  }
-  return closest;
+function sampleCrop(bitmap, { x, y, side }) {
+  sampleContext.fillStyle = '#fff';
+  sampleContext.fillRect(0, 0, SIZE, SIZE);
+  sampleContext.imageSmoothingQuality = 'high';
+  sampleContext.drawImage(bitmap, x, y, side, side, 0, 0, SIZE, SIZE);
+  return sampleContext.getImageData(0, 0, SIZE, SIZE);
 }
 
-function sampleCrop(bitmap, { x, y, side }, size) {
-  if (sampleCanvas.width !== size || sampleCanvas.height !== size) {
-    sampleCanvas.width = sampleCanvas.height = size;
+function drawOriginal(bitmap, crop) {
+  previewCanvas.setAttribute('aria-label', '原相裁切預覽');
+  preview.putImageData(sampleCrop(bitmap, crop), 0, 0);
+}
+
+async function encodeCrop(bitmap, crop, settings) {
+  const rgba = sampleCrop(bitmap, crop).data;
+  try {
+    renderWorker ??= new Worker('./render-worker.js', { type: 'module' });
+  } catch {
+    return renderSlide(rgba, settings);
   }
-  sampleContext.fillStyle = '#fff';
-  sampleContext.fillRect(0, 0, size, size);
-  sampleContext.imageSmoothingQuality = 'high';
-  sampleContext.drawImage(bitmap, x, y, side, side, 0, 0, size, size);
-  const colors = sampleContext.getImageData(0, 0, size, size).data;
-  return Uint8Array.from({ length: size * size }, (_, index) => {
-    const offset = index * 4;
-    return chooseInk(colors[offset], colors[offset + 1], colors[offset + 2]);
+  return new Promise((resolve, reject) => {
+    renderWorker.onmessage = ({ data }) => {
+      if (data.error) reject(new Error(data.error));
+      else resolve(data);
+    };
+    renderWorker.onerror = () => {
+      renderWorker.terminate();
+      renderWorker = undefined;
+      try {
+        resolve(renderSlide(rgba, settings));
+      } catch (error) {
+        reject(error);
+      }
+    };
+    renderWorker.postMessage({ rgba, settings });
   });
 }
 
-function encodeCrop(bitmap, crop) {
-  for (const size of sampleSizes) {
-    const indexed = sampleCrop(bitmap, crop, size);
-    const pixels = size === SIZE ? indexed : Uint8Array.from({ length: SIZE * SIZE }, (_, index) => {
-      const x = Math.floor((index % SIZE) * size / SIZE);
-      const y = Math.floor(Math.floor(index / SIZE) * size / SIZE);
-      return indexed[y * size + x];
-    });
-    const image = encodeImage(pixels, 4096);
-    if (image.length <= MAX_SLIDE_BYTES) return { pixels, image, reduced: size < SIZE };
-  }
-  throw new Error('相片太大，未能縮到 SlideTag 可接收嘅大小。');
+function resizeCrop(bitmap, zoomLevel, previous) {
+  const side = Math.min(bitmap.width, bitmap.height) / zoomLevel;
+  const maxX = bitmap.width - side;
+  const maxY = bitmap.height - side;
+  const x = previous ? previous.x + (previous.side - side) / 2 : maxX / 2;
+  const y = previous ? previous.y + (previous.side - side) / 2 : maxY / 2;
+  return moveCrop({ x, y, side, maxX, maxY, zoom: zoomLevel }, 0, 0);
 }
 
-async function preparePhoto(file) {
-  const bitmap = await createImageBitmap(file);
+async function preparePhoto(source, name = source.name) {
+  const bitmap = await createImageBitmap(source);
   try {
-    const side = Math.min(bitmap.width, bitmap.height);
-    const maxX = bitmap.width - side;
-    const maxY = bitmap.height - side;
-    const crop = { x: maxX / 2, y: maxY / 2, side, maxX, maxY };
-    return { name: file.name, file: maxX || maxY ? file : undefined, crop, ...encodeCrop(bitmap, crop) };
+    const crop = resizeCrop(bitmap, 1);
+    const settings = { ...PRESETS.photo };
+    return { name, source, crop, settings, preset: 'photo', ...await encodeCrop(bitmap, crop, settings) };
   } finally {
     bitmap.close();
   }
@@ -166,21 +200,19 @@ async function syncCropSource(slide) {
   cropSource?.bitmap?.close();
   cropSource = undefined;
   el('crop-controls').hidden = true;
-  if (!slide?.file) return;
+  if (!slide?.source) return;
 
   const source = { slide };
   cropSource = source;
   try {
     // Keep only the selected photo decoded. The deck retains the original files for later edits.
-    const bitmap = await createImageBitmap(slide.file);
+    const bitmap = await createImageBitmap(slide.source);
     if (source !== cropSource) {
       bitmap.close();
       return;
     }
     source.bitmap = bitmap;
-    const horizontal = Boolean(slide.crop.maxX);
-    previewCanvas.dataset.cropAxis = horizontal ? 'x' : 'y';
-    el('crop-hint').textContent = `${horizontal ? '左右' : '上下'}拖拉預覽，或者用方向鍵調整。方框內嘅部分會保留。`;
+    el('crop-hint').textContent = '拖拉預覽或者用方向鍵移動，亦可以放大裁相。';
     drawCropOverview(source, slide.crop);
     el('crop-controls').hidden = false;
   } catch {
@@ -220,20 +252,46 @@ function moveCrop(crop, dx, dy) {
   };
 }
 
-function saveCrop(crop) {
+async function saveCrop(crop, settings = cropSource.slide.settings, preset = cropSource.slide.preset) {
   const { slide, bitmap } = cropSource;
-  if (crop.x !== slide.crop.x || crop.y !== slide.crop.y) {
+  const changed = crop.x !== slide.crop.x || crop.y !== slide.crop.y ||
+    crop.side !== slide.crop.side || settings !== slide.settings;
+  if (changed) {
+    busy = true;
+    updateControls();
+    el('photo-status').textContent = '處理相片中…';
     try {
-      Object.assign(slide, encodeCrop(bitmap, crop), { crop });
+      Object.assign(slide, await encodeCrop(bitmap, crop, settings), { crop, settings, preset });
       controls.replacement.checked = false;
+      el('photo-status').textContent = slide.resolution < SIZE ? '已降低處理解像度以符合容量上限。' : '';
     } catch {
-      el('photo-status').textContent = '未能轉換新裁相，已保留原先嘅位置。';
+      el('photo-status').textContent = '未能套用新設定，已保留之前嘅預覽同設定。';
+    } finally {
+      busy = false;
     }
   }
-  drawPreview(slide.pixels);
+  syncEditors(slide);
+  showSelected(slide);
   drawCropOverview(cropSource, slide.crop);
   updateControls();
 }
+
+compare.addEventListener('change', () => {
+  if (cropSource?.bitmap) showSelected(cropSource.slide);
+});
+editForm.addEventListener('input', updateValues);
+editForm.addEventListener('change', ({ target }) => {
+  if (busy || drag || !cropSource?.bitmap) return;
+  const { slide, bitmap } = cropSource;
+  if (target === zoom) {
+    saveCrop(resizeCrop(bitmap, Number(zoom.value), slide.crop));
+  } else if (target.id === 'preset') {
+    saveCrop(slide.crop, { ...PRESETS[target.value] }, target.value);
+  } else {
+    const value = target.id === 'metric' ? target.value : Number(target.value);
+    saveCrop(slide.crop, { ...slide.settings, [target.id]: value }, 'custom');
+  }
+});
 
 function draggedCrop(event, start) {
   const { width, height } = previewCanvas.getBoundingClientRect();
@@ -258,7 +316,7 @@ previewCanvas.addEventListener('pointermove', (event) => {
   requestAnimationFrame(() => {
     if (drag !== active || busy) return;
     active.framePending = false;
-    drawPreview(sampleCrop(cropSource.bitmap, active.next, SIZE));
+    drawOriginal(cropSource.bitmap, active.next);
     drawCropOverview(cropSource, active.next);
   });
 });
@@ -311,7 +369,7 @@ controls.photos.addEventListener('change', async () => {
       try {
         const slide = await preparePhoto(file);
         slides.push(slide);
-        if (slide.reduced) reduced++;
+        if (slide.resolution < SIZE) reduced++;
       } catch {
         failed++;
       }
@@ -329,10 +387,33 @@ controls.photos.addEventListener('change', async () => {
   }
 });
 
+controls.detail.addEventListener('click', async () => {
+  if (controls.detail.disabled) return;
+  busy = true;
+  updateControls();
+  el('photo-status').textContent = '處理測試相中…';
+  try {
+    const source = new Image();
+    source.src = './coffee-test.png';
+    await source.decode();
+    const slide = await preparePhoto(source, '高細節測試相（咖啡杯）');
+    selected = slides.push(slide) - 1;
+    el('photo-status').textContent = slide.resolution < SIZE
+      ? '已加入測試相，處理解像度已降低以符合容量上限。'
+      : '已加入高細節測試相。';
+    deckChanged();
+  } catch {
+    el('photo-status').textContent = '未能開啟或轉換高細節測試相。';
+  } finally {
+    busy = false;
+    updateControls();
+  }
+});
+
 controls.pattern.addEventListener('click', () => {
   if (controls.pattern.disabled) return;
   const pixels = makeTestPixels();
-  slides.push({ name: '棋盤測試圖', pixels, image: encodeImage(pixels, 4096) });
+  slides.push({ name: '棋盤測試圖', pixels, image: encodeImage(pixels, 4096), resolution: SIZE });
   selected = slides.length - 1;
   el('photo-status').textContent = '已加入棋盤測試圖。';
   deckChanged();

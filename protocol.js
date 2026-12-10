@@ -22,6 +22,29 @@ export function makeTestPixels() {
   return Uint8Array.from({ length: SIZE * SIZE }, (_, index) => patternPixel(index % SIZE, Math.floor(index / SIZE)));
 }
 
+export function imagePageCount(bytes) {
+  return Math.ceil(bytes / PAGE_BYTES);
+}
+
+// The encoder starts a new run at the midpoint and after 255 packed bytes.
+export function estimateImageSize(pixels, minimumSize = 0) {
+  let runs = 0;
+  for (let start = 0; start < pixels.length; start += pixels.length / 2) {
+    let previous = -1;
+    let length = 0;
+    for (let i = start; i < start + pixels.length / 2; i += 2) {
+      const packed = (pixels[i] << 4) | pixels[i + 1];
+      if (packed !== previous || length === 255) {
+        runs++;
+        previous = packed;
+        length = 0;
+      }
+      length++;
+    }
+  }
+  return Math.max(minimumSize, HEADER_BYTES + 2 * runs);
+}
+
 export function encodeImage(pixels, minimumSize = 0) {
   if (pixels.length !== SIZE * SIZE || pixels.some((pixel) => !PALETTE_CODES.has(pixel))) {
     throw new RangeError('Expected 240 × 240 pixels in the six-color SlideTag palette.');
@@ -75,7 +98,7 @@ function uint32(value) {
 }
 
 function imagePages(image) {
-  const total = Math.ceil(image.length / PAGE_BYTES);
+  const total = imagePageCount(image.length);
   return Array.from({ length: total }, (_, index) => {
     const data = image.subarray(index * PAGE_BYTES, (index + 1) * PAGE_BYTES);
     const page = new Uint8Array(9 + data.length);

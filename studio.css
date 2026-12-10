@@ -31,7 +31,6 @@ p { line-height: 1.5; }
 }
 .screen-frame canvas { display: block; width: 100%; aspect-ratio: 1; image-rendering: pixelated; }
 .screen-frame canvas.is-editable { cursor: grab; touch-action: none; }
-.screen-frame canvas.is-editable[data-crop-axis="x"] { touch-action: pan-y; }
 .screen-frame canvas.is-editable:active { cursor: grabbing; }
 .screen-frame canvas:focus-visible { outline-offset: -3px; }
 #empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 1rem; background: #e5e6de; }
@@ -79,3 +78,15 @@ button:enabled:hover, .file-button:hover { border-color: var(--accent); }
   .masthead { align-items: start; flex-direction: column; }
   .panel { padding: .85rem; }
 }
+
+#render-info { font-size: .85rem; overflow-wrap: anywhere; }
+#photo-edit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem;
+  min-width: 0;
+  margin: .75rem 0 0;
+}
+#photo-edit label { display: block; min-width: 0; }
+#photo-edit select, #photo-edit input { width: 100%; margin: 0; }
+#photo-edit output { font-variant-numeric: tabular-nums; float: right; }

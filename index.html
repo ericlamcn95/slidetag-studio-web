@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; worker-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'">
   <title>SlideTag Studio｜傳相</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./studio.css">
@@ -24,12 +24,38 @@
           <p id="empty">加入相片後，就會喺呢度預覽。</p>
         </div>
         <p id="preview-name" hidden></p>
+        <p id="render-info" hidden></p>
         <div id="crop-controls" hidden>
+          <label class="compare"><input type="checkbox" id="compare"> 睇原相裁切預覽</label>
           <canvas id="crop-overview" width="260" height="120" role="img" aria-label="原相縮圖，淺色方框係會保留嘅範圍"></canvas>
           <div class="crop-options">
             <p id="crop-hint"></p>
             <button id="crop-center" type="button">置中</button>
           </div>
+          <fieldset id="photo-edit">
+            <legend>相片調整</legend>
+            <label for="preset">預設
+              <select id="preset">
+                <option value="photo">Photo HD 高清相片</option>
+                <option value="portrait">Portrait 人像</option>
+                <option value="vivid">Vivid 鮮艷</option>
+                <option value="graphic">Graphic 圖案</option>
+                <option value="custom" disabled>自訂</option>
+              </select>
+            </label>
+            <label for="metric">配色方式
+              <select id="metric">
+                <option value="oklab">Oklab 感知配色</option>
+                <option value="rgb">RGB 色值配色</option>
+              </select>
+            </label>
+            <label for="zoom">放大 <output id="zoom-value" for="zoom">1</output><input type="range" id="zoom" min="1" max="4" step="0.05" value="1"></label>
+            <label for="brightness">光暗 <output id="brightness-value" for="brightness">0</output><input type="range" id="brightness" min="-0.3" max="0.3" step="0.01" value="0"></label>
+            <label for="contrast">對比 <output id="contrast-value" for="contrast">1</output><input type="range" id="contrast" min="0.5" max="1.5" step="0.01" value="1"></label>
+            <label for="saturation">飽和度 <output id="saturation-value" for="saturation">1</output><input type="range" id="saturation" min="0" max="2" step="0.01" value="1"></label>
+            <label for="gamma">伽馬 <output id="gamma-value" for="gamma">1</output><input type="range" id="gamma" min="0.5" max="2" step="0.01" value="1"></label>
+            <label for="strength">抖色強度 <output id="strength-value" for="strength">0.85</output><input type="range" id="strength" min="0" max="1" step="0.01" value="0.85"></label>
+          </fieldset>
         </div>
       </section>
       <div class="right-column">
@@ -41,6 +67,7 @@
           <div class="actions">
             <label class="button primary file-button">加相 <input id="photos" type="file" multiple accept="image/*" aria-label="加相"></label>
             <button id="pattern" type="button">加測試圖</button>
+            <button id="detail" type="button">加高細節測試相</button>
           </div>
           <p id="photo-status" role="status"></p>
           <ol id="slides" aria-label="相片播放次序"></ol>
