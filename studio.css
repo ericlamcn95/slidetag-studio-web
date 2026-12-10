@@ -95,3 +95,20 @@ button:enabled:hover, .file-button:hover { border-color: var(--accent); }
 #region-overlay span { position: absolute; border: 2px solid #a6efdc; box-shadow: 0 0 0 1px #111723; }
 #region-mode[aria-pressed="true"] { outline: 2px solid var(--accent); }
 .profile-info { font-size: .85rem; color: var(--muted); }
+
+#crop-position { margin-bottom: 0; }
+#crop-position [data-pan], .zoom-buttons button { min-width: 2.75rem; padding-inline: .45rem; }
+.zoom-control { grid-column: 1 / -1; }
+.zoom-buttons { display: flex; align-items: center; gap: .5rem; }
+.zoom-buttons input { min-width: 0; flex: 1; }
+#test-dialog {
+  width: min(100% - 2rem, 22rem);
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: .875rem;
+  background: var(--panel);
+  color: inherit;
+}
+#test-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+#test-dialog form { display: grid; gap: .75rem; }
+#test-dialog .actions { margin-bottom: 0; }

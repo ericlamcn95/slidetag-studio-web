@@ -16,7 +16,7 @@ const setupLabels = {
 };
 const el = (id) => document.getElementById(id);
 const controls = {
-  photos: el('photos'), pattern: el('pattern'), detail: el('detail'), calibration: el('calibration'), earlier: el('earlier'), later: el('later'), remove: el('remove'),
+  photos: el('photos'), testing: el('testing'), earlier: el('earlier'), later: el('later'), remove: el('remove'),
   choose: el('choose'), chooseOriginal: el('choose-original'), check: el('check'), disconnect: el('disconnect'),
   replacement: el('replacement'), chunk: el('chunk'), send: el('send'),
 };
@@ -27,6 +27,11 @@ const cropCenter = el('crop-center');
 const editForm = el('photo-edit');
 const compare = el('compare');
 const zoom = el('zoom');
+const zoomOut = el('zoom-out');
+const zoomIn = el('zoom-in');
+const panDirections = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+const panButtons = el('crop-position').querySelectorAll('[data-pan]');
+const testDialog = el('test-dialog');
 const renderPhoto = createRenderClient();
 const cancelRender = el('cancel-render');
 const regionMode = el('region-mode');
@@ -54,9 +59,7 @@ function updateControls() {
   const full = slides.length >= MAX_SLIDES;
   const ready = Boolean(imageLink && device?.gatt?.connected);
   controls.photos.disabled = busy || full;
-  controls.pattern.disabled = busy || full;
-  controls.detail.disabled = busy || full;
-  controls.calibration.disabled = busy || full;
+  controls.testing.disabled = busy || full;
   const current = slides[selected];
   profileInput.disabled = busy || Boolean(drag) || Boolean(current?.source && !cropSource?.bitmap);
   clearProfile.disabled = profileInput.disabled || !(activeProfile || current?.profile);
@@ -80,7 +83,19 @@ function updateControls() {
   const editable = Boolean(cropSource?.bitmap) && !busy;
   previewCanvas.classList.toggle('is-editable', editable);
   previewCanvas.tabIndex = editable ? 0 : -1;
-  cropCenter.disabled = !editable;
+  const crop = cropSource?.slide.crop;
+  const canAdjust = editable && !drag;
+  zoomOut.disabled = !canAdjust || crop.zoom <= crop.minZoom;
+  zoomIn.disabled = !canAdjust || crop.zoom >= Number(zoom.max);
+  cropCenter.disabled = !canAdjust || (crop.x === crop.maxX / 2 && crop.y === crop.maxY / 2);
+  for (const button of panButtons) {
+    if (!canAdjust) {
+      button.disabled = true;
+      continue;
+    }
+    const next = panCrop(crop, button.dataset.pan);
+    button.disabled = next.x === crop.x && next.y === crop.y;
+  }
   editForm.disabled = !editable || Boolean(drag);
   compare.disabled = !editable || Boolean(drag);
   regionMode.disabled = !editable || Boolean(drag) || (cropSource?.slide.settings.regions?.length ?? 0) >= 2;
@@ -154,13 +169,14 @@ function syncEditors(slide) {
   const { settings, preset, crop } = slide;
   editForm.querySelector('#preset').value = preset;
   for (const key of ['brightness', 'contrast', 'saturation', 'gamma', 'strength', 'metric']) el(key).value = settings[key];
+  zoom.min = crop.minZoom;
   zoom.value = crop.zoom;
   updateValues();
 }
 
 function updateValues() {
   for (const input of editForm.querySelectorAll('input[type="range"]')) {
-    el(`${input.id}-value`).value = input.value;
+    el(input.id + '-value').value = input === zoom ? Math.round(Number(input.value) * 100) + '%' : input.value;
   }
 }
 
@@ -192,12 +208,14 @@ cancelRender.addEventListener('click', () => {
 });
 
 function resizeCrop(bitmap, zoomLevel, previous) {
-  const side = Math.min(bitmap.width, bitmap.height) / zoomLevel;
+  const shortest = Math.min(bitmap.width, bitmap.height);
+  const minZoom = Math.min(.5, shortest / Math.max(bitmap.width, bitmap.height));
+  const side = shortest / zoomLevel;
   const maxX = bitmap.width - side;
   const maxY = bitmap.height - side;
   const x = previous ? previous.x + (previous.side - side) / 2 : maxX / 2;
   const y = previous ? previous.y + (previous.side - side) / 2 : maxY / 2;
-  return moveCrop({ x, y, side, maxX, maxY, zoom: zoomLevel }, 0, 0);
+  return moveCrop({ x, y, side, maxX, maxY, minZoom, zoom: zoomLevel }, 0, 0);
 }
 
 async function preparePhoto(source, signal, name = source.name) {
@@ -230,7 +248,7 @@ async function syncCropSource(slide) {
       return;
     }
     source.bitmap = bitmap;
-    el('crop-hint').textContent = '拖拉預覽或者用方向鍵移動，亦可以放大裁相。';
+    el('crop-hint').textContent = '可以拖拉預覽，或者用方向掣移動。縮細後嘅留白會保留。';
     drawCropOverview(source, slide.crop);
     el('crop-controls').hidden = false;
   } catch {
@@ -253,21 +271,23 @@ function drawCropOverview({ bitmap }, { x, y, side }) {
   overview.fillStyle = '#fff';
   overview.fillRect(left, top, imageWidth, imageHeight);
   overview.drawImage(bitmap, left, top, imageWidth, imageHeight);
+  overview.save();
+  overview.beginPath();
+  overview.rect(left, top, imageWidth, imageHeight);
+  overview.clip();
   overview.beginPath();
   overview.rect(left, top, imageWidth, imageHeight);
   overview.rect(cropLeft, cropTop, cropSize, cropSize);
   overview.fillStyle = 'rgba(17, 23, 35, .65)';
   overview.fill('evenodd');
+  overview.restore();
   overview.strokeStyle = '#fff';
   overview.strokeRect(cropLeft, cropTop, cropSize, cropSize);
 }
 
 function moveCrop(crop, dx, dy) {
-  return {
-    ...crop,
-    x: Math.min(crop.maxX, Math.max(0, crop.x + dx)),
-    y: Math.min(crop.maxY, Math.max(0, crop.y + dy)),
-  };
+  const bound = (value, remaining) => Math.min(Math.max(0, remaining), Math.max(Math.min(0, remaining), value));
+  return { ...crop, x: bound(crop.x + dx, crop.maxX), y: bound(crop.y + dy, crop.maxY) };
 }
 
 async function saveCrop(crop, settings = cropSource.slide.settings, preset = cropSource.slide.preset) {
@@ -416,16 +436,39 @@ function endDrag(event) {
 previewCanvas.addEventListener('pointerup', endDrag);
 previewCanvas.addEventListener('pointercancel', endDrag);
 previewCanvas.addEventListener('lostpointercapture', endDrag);
-previewCanvas.addEventListener('keydown', (event) => {
-  const directions = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
-  if (busy || drag || !cropSource?.bitmap || !Object.hasOwn(directions, event.key)) return;
-  const [dx, dy] = directions[event.key];
-  const { crop } = cropSource.slide;
-  if ((dx && !crop.maxX) || (dy && !crop.maxY)) return;
-  event.preventDefault();
+function panCrop(crop, direction) {
+  const [dx, dy] = panDirections[direction];
   const step = crop.side / 24;
-  saveCrop(moveCrop(crop, dx * step, dy * step));
+  return moveCrop(crop, dx * step, dy * step);
+}
+
+previewCanvas.addEventListener('keydown', (event) => {
+  if (busy || drag || !cropSource?.bitmap || !Object.hasOwn(panDirections, event.key)) return;
+  const { crop } = cropSource.slide;
+  const next = panCrop(crop, event.key);
+  if (next.x === crop.x && next.y === crop.y) return;
+  event.preventDefault();
+  saveCrop(next);
 });
+
+for (const button of panButtons) {
+  button.addEventListener('click', () => {
+    if (button.disabled) return;
+    saveCrop(panCrop(cropSource.slide.crop, button.dataset.pan));
+  });
+}
+
+function stepZoom(button, factor) {
+  button.addEventListener('click', () => {
+    if (button.disabled) return;
+    const { bitmap, slide: { crop } } = cropSource;
+    const target = Math.min(Number(zoom.max), Math.max(crop.minZoom, crop.zoom * factor));
+    saveCrop(resizeCrop(bitmap, target, crop));
+  });
+}
+
+stepZoom(zoomOut, 1 / 1.25);
+stepZoom(zoomIn, 1.25);
 
 cropCenter.addEventListener('click', () => {
   if (busy || drag || !cropSource?.bitmap) return;
@@ -486,8 +529,7 @@ controls.photos.addEventListener('change', async () => {
   }
 });
 
-controls.detail.addEventListener('click', async () => {
-  if (controls.detail.disabled) return;
+async function addDetailSample() {
   busy = true;
   renderJob = new AbortController();
   updateControls();
@@ -509,7 +551,7 @@ controls.detail.addEventListener('click', async () => {
     busy = false;
     updateControls();
   }
-});
+}
 
 async function applyProfile(profile) {
   activeProfile = profile;
@@ -539,22 +581,26 @@ profileInput.addEventListener('change', async () => {
 
 clearProfile.addEventListener('click', () => { if (!busy) applyProfile(undefined); });
 
-controls.calibration.addEventListener('click', () => {
-  if (controls.calibration.disabled) return;
-  const pixels = calibrationPixels();
-  slides.push({ name: '六色屏幕校色圖', pixels, image: encodeImage(pixels, 4096), resolution: SIZE,
-    calibration: true, profile: activeProfile });
-  selected = slides.length - 1;
-  el('photo-status').textContent = '已加入六色校色圖。';
-  deckChanged();
+controls.testing.addEventListener('click', () => {
+  if (controls.testing.disabled) return;
+  testDialog.returnValue = '';
+  testDialog.showModal();
 });
 
-controls.pattern.addEventListener('click', () => {
-  if (controls.pattern.disabled) return;
-  const pixels = makeTestPixels();
-  slides.push({ name: '棋盤測試圖', pixels, image: encodeImage(pixels, 4096), resolution: SIZE });
+testDialog.addEventListener('close', () => {
+  if (testDialog.returnValue !== 'add' || controls.testing.disabled) return;
+  const sample = el('test-image').value;
+  if (sample === 'detail') {
+    addDetailSample();
+    return;
+  }
+  const calibration = sample === 'calibration';
+  const pixels = calibration ? calibrationPixels() : makeTestPixels();
+  const name = calibration ? '六色校色圖' : '棋盤測試圖';
+  slides.push({ name, pixels, image: encodeImage(pixels, 4096), resolution: SIZE,
+    calibration, profile: calibration ? activeProfile : undefined });
   selected = slides.length - 1;
-  el('photo-status').textContent = '已加入棋盤測試圖。';
+  el('photo-status').textContent = '已加入' + name + '。';
   deckChanged();
 });
 

@@ -35,6 +35,12 @@
           <canvas id="crop-overview" width="260" height="120" role="img" aria-label="原相縮圖，淺色方框係會保留嘅範圍"></canvas>
           <div class="crop-options">
             <p id="crop-hint"></p>
+          </div>
+          <div id="crop-position" class="actions" role="group" aria-label="移動相片">
+            <button type="button" data-pan="ArrowLeft" aria-label="向左移">←</button>
+            <button type="button" data-pan="ArrowUp" aria-label="向上移">↑</button>
+            <button type="button" data-pan="ArrowDown" aria-label="向下移">↓</button>
+            <button type="button" data-pan="ArrowRight" aria-label="向右移">→</button>
             <button id="crop-center" type="button">置中</button>
           </div>
           <fieldset id="photo-edit">
@@ -56,7 +62,14 @@
                 <option value="rgb">RGB 色值配色</option>
               </select>
             </label>
-            <label for="zoom">放大 <output id="zoom-value" for="zoom">1</output><input type="range" id="zoom" min="1" max="4" step="0.05" value="1"></label>
+            <div class="zoom-control">
+              <label for="zoom">縮放 <output id="zoom-value" for="zoom">100%</output></label>
+              <div class="zoom-buttons">
+                <button id="zoom-out" type="button" aria-label="縮細相片">−</button>
+                <input type="range" id="zoom" min="0.5" max="4" step="any" value="1">
+                <button id="zoom-in" type="button" aria-label="放大相片">+</button>
+              </div>
+            </div>
             <label for="brightness">光暗 <output id="brightness-value" for="brightness">0</output><input type="range" id="brightness" min="-0.3" max="0.3" step="0.01" value="0"></label>
             <label for="contrast">對比 <output id="contrast-value" for="contrast">1</output><input type="range" id="contrast" min="0.5" max="1.5" step="0.01" value="1"></label>
             <label for="saturation">飽和度 <output id="saturation-value" for="saturation">1</output><input type="range" id="saturation" min="0" max="2" step="0.01" value="1"></label>
@@ -73,16 +86,17 @@
           </div>
           <div class="actions">
             <label class="button primary file-button">加相 <input id="photos" type="file" multiple accept="image/*" aria-label="加相"></label>
-            <button id="pattern" type="button">加測試圖</button>
-            <button id="detail" type="button">加高細節測試相</button>
-            <button id="calibration" type="button">加六色校色圖</button>
+            <button id="testing" type="button" aria-haspopup="dialog">測試</button>
           </div>
-          <div class="actions">
-            <label class="button file-button">載入色盤 JSON <input id="panel-profile" type="file" accept=".json,application/json" aria-label="載入色盤 JSON"></label>
-            <button id="clear-profile" type="button">用預設色盤</button>
-            <button id="cancel-render" type="button" hidden>取消處理</button>
-          </div>
-          <p class="profile-info">新相色盤 <span id="profile-name">預設六色估算</span></p>
+          <details class="advanced">
+            <summary>色盤設定</summary>
+            <div class="actions">
+              <label class="button file-button">載入色盤 JSON <input id="panel-profile" type="file" accept=".json,application/json" aria-label="載入色盤 JSON"></label>
+              <button id="clear-profile" type="button">用預設色盤</button>
+            </div>
+            <p class="profile-info">新相色盤 <span id="profile-name">預設六色估算</span></p>
+          </details>
+          <button id="cancel-render" type="button" hidden>取消處理</button>
           <p id="photo-status" role="status"></p>
           <ol id="slides" aria-label="相片播放次序"></ol>
           <div id="slide-actions" class="actions" hidden>
@@ -119,6 +133,21 @@
         </section>
       </div>
     </div>
+    <dialog id="test-dialog" aria-labelledby="test-title">
+      <form method="dialog">
+        <h2 id="test-title">測試</h2>
+        <label for="test-image">揀測試圖片</label>
+        <select id="test-image" autofocus>
+          <option value="detail">高細節咖啡杯相</option>
+          <option value="pattern">棋盤測試圖</option>
+          <option value="calibration">六色校色圖</option>
+        </select>
+        <div class="actions">
+          <button class="primary" value="add">加入</button>
+          <button value="cancel">取消</button>
+        </div>
+      </form>
+    </dialog>
   </main>
 </body>
 </html>
