@@ -90,3 +90,8 @@ button:enabled:hover, .file-button:hover { border-color: var(--accent); }
 #photo-edit label { display: block; min-width: 0; }
 #photo-edit select, #photo-edit input { width: 100%; margin: 0; }
 #photo-edit output { font-variant-numeric: tabular-nums; float: right; }
+
+#region-overlay { position: absolute; inset: 0; pointer-events: none; }
+#region-overlay span { position: absolute; border: 2px solid #a6efdc; box-shadow: 0 0 0 1px #111723; }
+#region-mode[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.profile-info { font-size: .85rem; color: var(--muted); }

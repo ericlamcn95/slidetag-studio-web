@@ -78,6 +78,35 @@ export function encodeImage(pixels, minimumSize = 0) {
   return image;
 }
 
+export function validateXtek(image) {
+  const invalid = () => new RangeError('A slide has an invalid XTEK payload or exceeds 15 image pages.');
+  if (!(image instanceof Uint8Array) || image.length < HEADER_BYTES + 4 || image.length > MAX_SLIDE_BYTES ||
+      !XTE.every((byte, i) => image[i] === byte) || image[3] !== 0x4b) throw invalid();
+  const header = new DataView(image.buffer, image.byteOffset, image.byteLength);
+  const end = header.getUint32(8);
+  const body = header.getUint32(34);
+  if (end > image.length || end !== HEADER_BYTES + body || body < 4 || body % 2 ||
+      image[12] !== 1 || header.getUint32(13) !== 17 ||
+      image.subarray(17, 25).some(Boolean) || header.getUint32(25) !== SIZE ||
+      header.getUint32(29) !== SIZE || image[33] !== 1 || image.subarray(end).some(Boolean) ||
+      header.getUint32(4) !== sum(image.subarray(12))) throw invalid();
+
+  const half = SIZE * SIZE / 4;
+  let packed = 0, halves = 0;
+  for (let i = HEADER_BYTES; i < end; i += 2) {
+    const count = image[i], pair = image[i + 1];
+    if (!count || !PALETTE_CODES.has(pair >>> 4) || !PALETTE_CODES.has(pair & 15)) throw invalid();
+    packed += count;
+    if (packed > half) throw invalid();
+    if (packed === half) {
+      halves++;
+      packed = 0;
+    }
+  }
+  if (halves !== 2 || packed !== 0) throw invalid();
+  return image;
+}
+
 export function makeTestImage() {
   return encodeImage(makeTestPixels());
 }
@@ -220,10 +249,7 @@ export async function sendSlideshow(writer, notifier, images, { signal, chunkSiz
   if (![20, 100, 180].includes(chunkSize)) throw new RangeError('Unsupported Bluetooth write size.');
   const clock = timeField(timestamp);
   const slides = images.map((image) => {
-    if (image.length < HEADER_BYTES || image.length > MAX_SLIDE_BYTES ||
-        !XTE.every((byte, index) => image[index] === byte) || image[3] !== 0x4b) {
-      throw new RangeError('A slide is invalid or exceeds 15 image pages.');
-    }
+    validateXtek(image);
     return { size: image.length, pages: imagePages(image) };
   });
   signal.throwIfAborted();

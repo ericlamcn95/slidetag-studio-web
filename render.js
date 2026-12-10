@@ -123,10 +123,10 @@ function downsample(colors, size) {
   return smaller;
 }
 
-export function processedRgba(pixels) {
+export function processedRgba(pixels, palette) {
   const rgba = new Uint8ClampedArray(pixels.length * 4);
   for (let i = 0; i < pixels.length; i++) {
-    rgba.set(INKS.get(pixels[i]), i * 4);
+    rgba.set(palette?.[pixels[i]] ?? INKS.get(pixels[i]), i * 4);
     rgba[i * 4 + 3] = 255;
   }
   return rgba;

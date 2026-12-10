@@ -21,12 +21,17 @@
         </div>
         <div class="screen-frame">
           <canvas id="preview" width="240" height="240" aria-label="所選相片嘅六色電子紙預覽" aria-describedby="crop-hint"></canvas>
+          <div id="region-overlay" aria-hidden="true"></div>
           <p id="empty">加入相片後，就會喺呢度預覽。</p>
         </div>
         <p id="preview-name" hidden></p>
         <p id="render-info" hidden></p>
         <div id="crop-controls" hidden>
           <label class="compare"><input type="checkbox" id="compare"> 睇原相裁切預覽</label>
+          <div class="actions">
+            <button id="region-mode" type="button" aria-pressed="false">框選重點</button>
+            <button id="clear-regions" type="button">清除重點框</button>
+          </div>
           <canvas id="crop-overview" width="260" height="120" role="img" aria-label="原相縮圖，淺色方框係會保留嘅範圍"></canvas>
           <div class="crop-options">
             <p id="crop-hint"></p>
@@ -45,6 +50,8 @@
             </label>
             <label for="metric">配色方式
               <select id="metric">
+                <option value="auto">自動揀最高分</option>
+                <option value="linear">線性 RGB</option>
                 <option value="oklab">Oklab 感知配色</option>
                 <option value="rgb">RGB 色值配色</option>
               </select>
@@ -68,7 +75,14 @@
             <label class="button primary file-button">加相 <input id="photos" type="file" multiple accept="image/*" aria-label="加相"></label>
             <button id="pattern" type="button">加測試圖</button>
             <button id="detail" type="button">加高細節測試相</button>
+            <button id="calibration" type="button">加六色校色圖</button>
           </div>
+          <div class="actions">
+            <label class="button file-button">載入色盤 JSON <input id="panel-profile" type="file" accept=".json,application/json" aria-label="載入色盤 JSON"></label>
+            <button id="clear-profile" type="button">用預設色盤</button>
+            <button id="cancel-render" type="button" hidden>取消處理</button>
+          </div>
+          <p class="profile-info">新相色盤 <span id="profile-name">預設六色估算</span></p>
           <p id="photo-status" role="status"></p>
           <ol id="slides" aria-label="相片播放次序"></ol>
           <div id="slide-actions" class="actions" hidden>

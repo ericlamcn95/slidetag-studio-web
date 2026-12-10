@@ -1,0 +1,11 @@
+{
+  "portrait": [{ "x": 0.30, "y": 0.08, "width": 0.28, "height": 0.31 }],
+  "A_couple_selfie_(49772531626)": [
+    { "x": 0.36, "y": 0.32, "width": 0.10, "height": 0.13 },
+    { "x": 0.41, "y": 0.36, "width": 0.10, "height": 0.12 }
+  ],
+  "Happy_Couple_Selfie": [
+    { "x": 0.37, "y": 0.56, "width": 0.16, "height": 0.19 },
+    { "x": 0.43, "y": 0.53, "width": 0.18, "height": 0.22 }
+  ]
+}

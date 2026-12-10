@@ -3,7 +3,9 @@ import {
   openImageInterface, sendSlideshow,
 } from './protocol.js';
 
-import { PRESETS, processedRgba, renderSlide } from './render.js';
+import { PRESETS, processedRgba } from './render.js';
+import { calibrationPixels, readPanelProfile } from './best-render.js';
+import { createRenderClient } from './render-client.js';
 
 const setupLabels = {
   'Image service discovery': '搵傳相服務',
@@ -14,7 +16,7 @@ const setupLabels = {
 };
 const el = (id) => document.getElementById(id);
 const controls = {
-  photos: el('photos'), pattern: el('pattern'), detail: el('detail'), earlier: el('earlier'), later: el('later'), remove: el('remove'),
+  photos: el('photos'), pattern: el('pattern'), detail: el('detail'), calibration: el('calibration'), earlier: el('earlier'), later: el('later'), remove: el('remove'),
   choose: el('choose'), chooseOriginal: el('choose-original'), check: el('check'), disconnect: el('disconnect'),
   replacement: el('replacement'), chunk: el('chunk'), send: el('send'),
 };
@@ -25,7 +27,16 @@ const cropCenter = el('crop-center');
 const editForm = el('photo-edit');
 const compare = el('compare');
 const zoom = el('zoom');
-let renderWorker;
+const renderPhoto = createRenderClient();
+const cancelRender = el('cancel-render');
+const regionMode = el('region-mode');
+const regionOverlay = el('region-overlay');
+const clearRegions = el('clear-regions');
+const profileInput = el('panel-profile');
+const clearProfile = el('clear-profile');
+let renderJob;
+let activeProfile;
+
 const sampleCanvas = document.createElement('canvas');
 sampleCanvas.width = sampleCanvas.height = SIZE;
 const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
@@ -45,6 +56,12 @@ function updateControls() {
   controls.photos.disabled = busy || full;
   controls.pattern.disabled = busy || full;
   controls.detail.disabled = busy || full;
+  controls.calibration.disabled = busy || full;
+  const current = slides[selected];
+  profileInput.disabled = busy || Boolean(drag) || Boolean(current?.source && !cropSource?.bitmap);
+  clearProfile.disabled = profileInput.disabled || !(activeProfile || current?.profile);
+  cancelRender.hidden = !renderJob;
+  cancelRender.disabled = Boolean(renderJob?.signal.aborted);
   controls.earlier.disabled = busy || selected <= 0;
   controls.later.disabled = busy || selected < 0 || selected >= slides.length - 1;
   controls.remove.disabled = busy || selected < 0;
@@ -66,6 +83,8 @@ function updateControls() {
   cropCenter.disabled = !editable;
   editForm.disabled = !editable || Boolean(drag);
   compare.disabled = !editable || Boolean(drag);
+  regionMode.disabled = !editable || Boolean(drag) || (cropSource?.slide.settings.regions?.length ?? 0) >= 2;
+  clearRegions.disabled = !editable || Boolean(drag) || !cropSource?.slide.settings.regions?.length;
   for (const button of el('slides').querySelectorAll('button')) button.disabled = busy;
 }
 
@@ -91,6 +110,8 @@ function renderSlides() {
   el('preview-name').textContent = current?.name ?? '';
   el('preview-name').hidden = !current;
   compare.checked = false;
+  regionMode.setAttribute('aria-pressed', 'false');
+  drawRegions(current?.settings?.regions);
   el('render-info').hidden = !current;
   if (current) {
     showSelected(current);
@@ -100,27 +121,39 @@ function renderSlides() {
   updateControls();
 }
 
-function drawPreview(pixels) {
+function drawPreview(pixels, profile) {
   previewCanvas.setAttribute('aria-label', '所選相片嘅六色電子紙預覽');
-  preview.putImageData(new ImageData(processedRgba(pixels), SIZE, SIZE), 0, 0);
+  preview.putImageData(new ImageData(processedRgba(pixels, profile?.inks), SIZE, SIZE), 0, 0);
 }
 
 function showSelected(slide) {
   if (compare.checked && cropSource?.bitmap && cropSource.slide === slide) {
     drawOriginal(cropSource.bitmap, slide.crop);
   } else {
-    drawPreview(slide.pixels);
+    drawPreview(slide.pixels, slide.profile);
   }
+  const metricNames = { oklab: 'Oklab', rgb: 'RGB', linear: '線性 RGB' };
+  const methods = { floyd: 'Floyd–Steinberg', atkinson: 'Atkinson', burkes: 'Burkes', jjn: 'JJN', ordered: '有序抖色' };
+  const filters = { none: '', smooth: ' · 邊緣保留平滑', sharpen: ' · 銳化', local: ' · 局部對比' };
   const detail = slide.source
-    ? ` · ${slide.metric === 'oklab' ? 'Oklab' : 'RGB'} · RLE 權重 ${slide.lambda} · 抖色 ${Math.round(slide.strength * 100)}%`
+    ? ' · ' + metricNames[slide.metric] + ' · ' + methods[slide.method] + (filters[slide.filter] ?? '') +
+      ' · RLE 權重 ' + slide.lambda + ' · 抖色 ' + Math.round(slide.strength * 100) + '% · 比較 ' + slide.candidates + ' 個合規結果'
     : '';
-  el('render-info').textContent = `${slide.image.length.toLocaleString()} / ${MAX_SLIDE_BYTES.toLocaleString()} bytes · ${imagePageCount(slide.image.length)} 頁 · ${slide.resolution} × ${slide.resolution}${detail}`;
+  const status = slide.resolution < SIZE ? ' · 已降低處理解像度' : '';
+  const profile = slide.profile ? ' · 色盤 ' + slide.profile.name : '';
+  el('render-info').textContent = slide.image.length.toLocaleString() + ' / ' + MAX_SLIDE_BYTES.toLocaleString() +
+    ' bytes · ' + imagePageCount(slide.image.length) + ' 頁 · ' + slide.resolution + ' × ' + slide.resolution + status + detail + profile;
+}
+
+function presetSettings(name, profile) {
+  const preset = PRESETS[name];
+  return { ...preset, metric: name === 'graphic' ? preset.metric : 'auto', profile, regions: [] };
 }
 
 function syncEditors(slide) {
   const { settings, preset, crop } = slide;
   editForm.querySelector('#preset').value = preset;
-  for (const [key, value] of Object.entries(settings)) el(key).value = value;
+  for (const key of ['brightness', 'contrast', 'saturation', 'gamma', 'strength', 'metric']) el(key).value = settings[key];
   zoom.value = crop.zoom;
   updateValues();
 }
@@ -149,30 +182,14 @@ function drawOriginal(bitmap, crop) {
   preview.putImageData(sampleCrop(bitmap, crop), 0, 0);
 }
 
-async function encodeCrop(bitmap, crop, settings) {
-  const rgba = sampleCrop(bitmap, crop).data;
-  try {
-    renderWorker ??= new Worker('./render-worker.js', { type: 'module' });
-  } catch {
-    return renderSlide(rgba, settings);
-  }
-  return new Promise((resolve, reject) => {
-    renderWorker.onmessage = ({ data }) => {
-      if (data.error) reject(new Error(data.error));
-      else resolve(data);
-    };
-    renderWorker.onerror = () => {
-      renderWorker.terminate();
-      renderWorker = undefined;
-      try {
-        resolve(renderSlide(rgba, settings));
-      } catch (error) {
-        reject(error);
-      }
-    };
-    renderWorker.postMessage({ rgba, settings });
-  });
+function encodeCrop(bitmap, crop, settings, signal) {
+  return renderPhoto(sampleCrop(bitmap, crop).data, settings, signal);
 }
+
+cancelRender.addEventListener('click', () => {
+  renderJob?.abort(new DOMException('已取消處理相片。', 'AbortError'));
+  updateControls();
+});
 
 function resizeCrop(bitmap, zoomLevel, previous) {
   const side = Math.min(bitmap.width, bitmap.height) / zoomLevel;
@@ -183,12 +200,13 @@ function resizeCrop(bitmap, zoomLevel, previous) {
   return moveCrop({ x, y, side, maxX, maxY, zoom: zoomLevel }, 0, 0);
 }
 
-async function preparePhoto(source, name = source.name) {
+async function preparePhoto(source, signal, name = source.name) {
   const bitmap = await createImageBitmap(source);
   try {
     const crop = resizeCrop(bitmap, 1);
-    const settings = { ...PRESETS.photo };
-    return { name, source, crop, settings, preset: 'photo', ...await encodeCrop(bitmap, crop, settings) };
+    signal.throwIfAborted();
+    const settings = presetSettings('photo', activeProfile);
+    return { name, source, crop, settings, preset: 'photo', ...await encodeCrop(bitmap, crop, settings, signal) };
   } finally {
     bitmap.close();
   }
@@ -254,25 +272,40 @@ function moveCrop(crop, dx, dy) {
 
 async function saveCrop(crop, settings = cropSource.slide.settings, preset = cropSource.slide.preset) {
   const { slide, bitmap } = cropSource;
+  if (settings === slide.settings && (crop.x !== slide.crop.x || crop.y !== slide.crop.y || crop.side !== slide.crop.side)) {
+    // Regions belong to the previous crop. Project through original-image coordinates.
+    const prior = slide.crop;
+    const regions = settings.regions?.map(region => {
+      const x = Math.max(0, (prior.x + region.x * prior.side - crop.x) / crop.side);
+      const y = Math.max(0, (prior.y + region.y * prior.side - crop.y) / crop.side);
+      const right = Math.min(1, (prior.x + (region.x + region.width) * prior.side - crop.x) / crop.side);
+      const bottom = Math.min(1, (prior.y + (region.y + region.height) * prior.side - crop.y) / crop.side);
+      return { x, y, width: right - x, height: bottom - y };
+    }).filter(region => region.width >= .03 && region.height >= .03);
+    settings = { ...settings, regions };
+  }
   const changed = crop.x !== slide.crop.x || crop.y !== slide.crop.y ||
     crop.side !== slide.crop.side || settings !== slide.settings;
   if (changed) {
     busy = true;
+    renderJob = new AbortController();
     updateControls();
-    el('photo-status').textContent = '處理相片中…';
+    el('photo-status').textContent = '比較處理效果中…';
     try {
-      Object.assign(slide, await encodeCrop(bitmap, crop, settings), { crop, settings, preset });
+      Object.assign(slide, await encodeCrop(bitmap, crop, settings, renderJob.signal), { crop, settings, preset });
       controls.replacement.checked = false;
       el('photo-status').textContent = slide.resolution < SIZE ? '已降低處理解像度以符合容量上限。' : '';
-    } catch {
-      el('photo-status').textContent = '未能套用新設定，已保留之前嘅預覽同設定。';
+    } catch (error) {
+      el('photo-status').textContent = renderMessage(error, '未能套用新設定，已保留之前嘅預覽同設定。');
     } finally {
+      renderJob = undefined;
       busy = false;
     }
   }
   syncEditors(slide);
   showSelected(slide);
   drawCropOverview(cropSource, slide.crop);
+  drawRegions(slide.settings.regions);
   updateControls();
 }
 
@@ -286,7 +319,7 @@ editForm.addEventListener('change', ({ target }) => {
   if (target === zoom) {
     saveCrop(resizeCrop(bitmap, Number(zoom.value), slide.crop));
   } else if (target.id === 'preset') {
-    saveCrop(slide.crop, { ...PRESETS[target.value] }, target.value);
+    saveCrop(slide.crop, { ...presetSettings(target.value, slide.settings.profile), regions: slide.settings.regions }, target.value);
   } else {
     const value = target.id === 'metric' ? target.value : Number(target.value);
     saveCrop(slide.crop, { ...slide.settings, [target.id]: value }, 'custom');
@@ -300,16 +333,55 @@ function draggedCrop(event, start) {
     (start.y - event.clientY) * start.crop.side / height);
 }
 
+function regionRect(start, event) {
+  const bounds = previewCanvas.getBoundingClientRect();
+  const unit = value => Math.min(1, Math.max(0, value));
+  const x = unit((start.x - bounds.left) / bounds.width);
+  const y = unit((start.y - bounds.top) / bounds.height);
+  const endX = unit((event.clientX - bounds.left) / bounds.width);
+  const endY = unit((event.clientY - bounds.top) / bounds.height);
+  return { x: Math.min(x, endX), y: Math.min(y, endY), width: Math.abs(endX - x), height: Math.abs(endY - y) };
+}
+
+function drawRegions(regions = [], pending) {
+  const visible = pending ? [...regions, pending] : regions;
+  regionOverlay.replaceChildren(...visible.map(region => {
+    const box = document.createElement('span');
+    box.style.left = region.x * 100 + '%';
+    box.style.top = region.y * 100 + '%';
+    box.style.width = region.width * 100 + '%';
+    box.style.height = region.height * 100 + '%';
+    return box;
+  }));
+}
+
+regionMode.addEventListener('click', () => {
+  const enabled = regionMode.getAttribute('aria-pressed') !== 'true';
+  regionMode.setAttribute('aria-pressed', String(enabled));
+  if (enabled) el('photo-status').textContent = '喺預覽上拖出一個重點框，最多兩個框。';
+});
+
+clearRegions.addEventListener('click', () => {
+  const { slide } = cropSource;
+  regionMode.setAttribute('aria-pressed', 'false');
+  saveCrop(slide.crop, { ...slide.settings, regions: [] });
+});
+
 previewCanvas.addEventListener('pointerdown', (event) => {
   if (busy || !cropSource?.bitmap || drag || event.button !== 0) return;
   previewCanvas.setPointerCapture(event.pointerId);
-  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, crop: cropSource.slide.crop };
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, crop: cropSource.slide.crop,
+    region: regionMode.getAttribute('aria-pressed') === 'true' };
   updateControls();
 });
 
 previewCanvas.addEventListener('pointermove', (event) => {
   if (drag?.id !== event.pointerId || busy) return;
   const active = drag;
+  if (active.region) {
+    drawRegions(cropSource.slide.settings.regions, regionRect(active, event));
+    return;
+  }
   active.next = draggedCrop(event, active);
   if (active.framePending) return;
   active.framePending = true;
@@ -325,6 +397,19 @@ function endDrag(event) {
   if (drag?.id !== event.pointerId) return;
   const active = drag;
   drag = undefined;
+  if (active.region) {
+    const { slide } = cropSource;
+    const region = regionRect(active, event);
+    const regions = slide.settings.regions ?? [];
+    regionMode.setAttribute('aria-pressed', 'false');
+    if (!busy && event.type === 'pointerup' && region.width >= .03 && region.height >= .03) {
+      saveCrop(slide.crop, { ...slide.settings, regions: [...regions, region] });
+    } else {
+      drawRegions(regions);
+      updateControls();
+    }
+    return;
+  }
   saveCrop(event.type === 'pointerup' && !busy ? draggedCrop(event, active) : active.crop);
 }
 
@@ -348,16 +433,24 @@ cropCenter.addEventListener('click', () => {
   saveCrop({ ...crop, x: crop.maxX / 2, y: crop.maxY / 2 });
 });
 
+function renderMessage(error, fallback) {
+  if (error?.name === 'AbortError') return '已取消處理，已保留現有相片。';
+  if (error?.name === 'TimeoutError') return '處理相片逾時，已保留現有相片，可以再試。';
+  return fallback;
+}
+
 controls.photos.addEventListener('change', async () => {
   if (busy) return;
   const files = Array.from(controls.photos.files);
   controls.photos.value = '';
   if (!files.length) return;
   busy = true;
+  renderJob = new AbortController();
   updateControls();
-  el('photo-status').textContent = '處理相片中…';
+  el('photo-status').textContent = '比較處理效果中…';
   const firstAdded = slides.length;
   let failed = 0;
+  let timedOut = 0;
   let reduced = 0;
   let skipped = 0;
   try {
@@ -366,11 +459,14 @@ controls.photos.addEventListener('change', async () => {
         skipped++;
         continue;
       }
+      if (renderJob.signal.aborted) break;
       try {
-        const slide = await preparePhoto(file);
+        const slide = await preparePhoto(file, renderJob.signal);
         slides.push(slide);
         if (slide.resolution < SIZE) reduced++;
-      } catch {
+      } catch (error) {
+        if (error.name === 'AbortError') break;
+        if (error.name === 'TimeoutError') timedOut++;
         failed++;
       }
     }
@@ -381,7 +477,10 @@ controls.photos.addEventListener('change', async () => {
     if (reduced) notes.push(`有 ${reduced} 張已縮細。`);
     if (failed) notes.push(`有 ${failed} 張未能開啟或轉換。`);
     if (skipped) notes.push(`已滿 ${MAX_SLIDES} 張，有 ${skipped} 張未加。`);
+    if (timedOut) notes.push('有 ' + timedOut + ' 張處理逾時。');
+    if (renderJob.signal.aborted) notes.push('已取消餘下相片。');
     el('photo-status').textContent = notes.join(' ');
+    renderJob = undefined;
     busy = false;
     deckChanged();
   }
@@ -390,24 +489,64 @@ controls.photos.addEventListener('change', async () => {
 controls.detail.addEventListener('click', async () => {
   if (controls.detail.disabled) return;
   busy = true;
+  renderJob = new AbortController();
   updateControls();
-  el('photo-status').textContent = '處理測試相中…';
+  el('photo-status').textContent = '比較測試相處理效果中…';
   try {
     const source = new Image();
     source.src = './coffee-test.png';
     await source.decode();
-    const slide = await preparePhoto(source, '高細節測試相（咖啡杯）');
+    const slide = await preparePhoto(source, renderJob.signal, '高細節測試相（咖啡杯）');
     selected = slides.push(slide) - 1;
     el('photo-status').textContent = slide.resolution < SIZE
       ? '已加入測試相，處理解像度已降低以符合容量上限。'
       : '已加入高細節測試相。';
     deckChanged();
-  } catch {
-    el('photo-status').textContent = '未能開啟或轉換高細節測試相。';
+  } catch (error) {
+    el('photo-status').textContent = renderMessage(error, '未能開啟或轉換高細節測試相。');
   } finally {
+    renderJob = undefined;
     busy = false;
     updateControls();
   }
+});
+
+async function applyProfile(profile) {
+  activeProfile = profile;
+  el('profile-name').textContent = profile?.name ?? '預設六色估算';
+  const slide = slides[selected];
+  if (slide?.source && cropSource?.bitmap && cropSource.slide === slide) {
+    await saveCrop(slide.crop, { ...slide.settings, profile });
+  } else if (slide?.calibration) {
+    slide.profile = profile;
+    showSelected(slide);
+  }
+  updateControls();
+}
+
+profileInput.addEventListener('change', async () => {
+  const file = profileInput.files[0];
+  profileInput.value = '';
+  if (busy || !file) return;
+  try {
+    if (file.size > 4096) throw new Error('Invalid profile size.');
+    const profile = readPanelProfile(JSON.parse(await file.text()));
+    if (!busy) await applyProfile(profile);
+  } catch {
+    el('photo-status').textContent = '色盤設定檔無效，請檢查六個顏色嘅 RGB 數值。';
+  }
+});
+
+clearProfile.addEventListener('click', () => { if (!busy) applyProfile(undefined); });
+
+controls.calibration.addEventListener('click', () => {
+  if (controls.calibration.disabled) return;
+  const pixels = calibrationPixels();
+  slides.push({ name: '六色屏幕校色圖', pixels, image: encodeImage(pixels, 4096), resolution: SIZE,
+    calibration: true, profile: activeProfile });
+  selected = slides.length - 1;
+  el('photo-status').textContent = '已加入六色校色圖。';
+  deckChanged();
 });
 
 controls.pattern.addEventListener('click', () => {
@@ -516,6 +655,7 @@ function transferErrorMessage(error, signal) {
   const code = message.match(/status (0x[\da-f]{2})/i)?.[1];
   if (code) return `SlideTag 未能完成傳相（${code}）。`;
   if (message.startsWith('No matching')) return '等唔到 SlideTag 回覆。';
+  if (message.includes('XTEK')) return '相片檔案驗證失敗，未有更換機內相片。';
   if (message.includes('checksum')) return 'SlideTag 嘅回覆驗證失敗。';
   return '傳相失敗。';
 }
