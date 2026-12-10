@@ -17,7 +17,7 @@ const setupLabels = {
 const el = (id) => document.getElementById(id);
 const controls = {
   photos: el('photos'), testing: el('testing'), earlier: el('earlier'), later: el('later'), remove: el('remove'),
-  choose: el('choose'), chooseOriginal: el('choose-original'), check: el('check'), disconnect: el('disconnect'),
+  choose: el('choose'), chooseAll: el('choose-all'), check: el('check'), disconnect: el('disconnect'),
   replacement: el('replacement'), chunk: el('chunk'), send: el('send'),
 };
 const previewCanvas = el('preview');
@@ -45,7 +45,17 @@ let activeProfile;
 const sampleCanvas = document.createElement('canvas');
 sampleCanvas.width = sampleCanvas.height = SIZE;
 const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
-const scanAvailable = window.isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
+function bluetoothInterface() {
+  if (!window.isSecureContext) return undefined;
+  try {
+    const bluetooth = navigator.bluetooth;
+    return typeof bluetooth?.requestDevice === 'function' ? bluetooth : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+let scanAvailable = Boolean(bluetoothInterface());
 const slides = [];
 let selected = -1;
 let cropSource;
@@ -70,7 +80,7 @@ function updateControls() {
   controls.remove.disabled = busy || selected < 0;
   controls.choose.disabled = !scanAvailable || busy || Boolean(device);
   controls.choose.hidden = Boolean(device);
-  controls.chooseOriginal.disabled = controls.choose.disabled;
+  controls.chooseAll.disabled = controls.choose.disabled;
   controls.check.disabled = busy || !device || ready;
   controls.check.hidden = !device || ready;
   controls.disconnect.disabled = !device;
@@ -639,19 +649,25 @@ function linkLost() {
 
 async function chooseDevice(event) {
   if (event.currentTarget.disabled) return;
-  const original = event.currentTarget === controls.chooseOriginal;
+  const searchAll = event.currentTarget === controls.chooseAll;
   busy = true;
   el('connection-status').textContent = '喺藍牙清單揀你部 SlideTag。';
   updateControls();
   try {
-    const scan = original ? { filters: [{ namePrefix: 'MS01' }] } : { acceptAllDevices: true };
-    device = await navigator.bluetooth.requestDevice({ ...scan, optionalServices: [IMAGE_SERVICE] });
+    const scan = searchAll ? { acceptAllDevices: true } : { filters: [{ namePrefix: 'MS01' }] };
+    const bluetooth = bluetoothInterface();
+    if (!bluetooth) {
+      scanAvailable = false;
+      showBluetoothSupport();
+      return;
+    }
+    device = await bluetooth.requestDevice({ ...scan, optionalServices: [IMAGE_SERVICE] });
     el('connection-status').textContent = `已揀 ${device.name || '未命名裝置'}。確認係你部 SlideTag，再撳連接。`;
   } catch (error) {
     if (error.name === 'NotFoundError') {
-      el('connection-status').textContent = original
-        ? '未揀到 MS01 裝置。可以撳「揀裝置」睇完整清單。'
-        : '未揀裝置。按一下 SlideTag 嘅掣，再打開清單。';
+      el('connection-status').textContent = searchAll
+        ? '未揀裝置。按一下 SlideTag 嘅掣，再打開清單。'
+        : '未揀到 MS01 裝置。可以喺進階設定撳「顯示所有裝置」。';
     } else {
       el('connection-status').textContent = `開唔到藍牙清單（${error.name}）。`;
     }
@@ -662,7 +678,7 @@ async function chooseDevice(event) {
 }
 
 controls.choose.addEventListener('click', chooseDevice);
-controls.chooseOriginal.addEventListener('click', chooseDevice);
+controls.chooseAll.addEventListener('click', chooseDevice);
 
 controls.check.addEventListener('click', async () => {
   if (controls.check.disabled) return;
@@ -760,7 +776,25 @@ controls.send.addEventListener('click', async () => {
   }
 });
 
-el('connection-status').textContent = scanAvailable
-  ? '按一下 SlideTag 嘅掣，再揀裝置。'
-  : '呢個瀏覽器用唔到藍牙。Windows 可以用 Chrome。';
+function showBluetoothSupport() {
+  el('connection-status').textContent = scanAvailable
+    ? '按一下 SlideTag 嘅掣，再揀裝置。'
+    : '讀唔到瀏覽器嘅藍牙介面。用 Bluefy 嘅話，請檢查 App 嘅藍牙權限。';
+}
+
+function refreshBluetoothSupport() {
+  if (device || busy) return;
+  const available = Boolean(bluetoothInterface());
+  if (available === scanAvailable) return;
+  scanAvailable = available;
+  showBluetoothSupport();
+  updateControls();
+}
+
+window.addEventListener('pageshow', refreshBluetoothSupport);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshBluetoothSupport();
+});
+if (!scanAvailable) setTimeout(refreshBluetoothSupport, 1000);
+showBluetoothSupport();
 renderSlides();

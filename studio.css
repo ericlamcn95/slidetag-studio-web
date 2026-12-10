@@ -19,7 +19,7 @@ h1 { font-size: clamp(2rem, 5vw, 3.7rem); line-height: 1.04; letter-spacing: -.0
 h2 { font-size: 1.125rem; }
 p { line-height: 1.5; }
 .masthead a { color: var(--accent); white-space: nowrap; text-underline-offset: .22em; }
-.workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 1rem; align-items: start; }
+.workspace-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
 .right-column { display: grid; gap: 1rem; }
 .panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: .875rem; padding: 1.1rem; }
 .panel-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; margin-bottom: .9rem; }
@@ -35,7 +35,7 @@ p { line-height: 1.5; }
 .screen-frame canvas:focus-visible { outline-offset: -3px; }
 #empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 1rem; background: #e5e6de; }
 #preview-name { overflow-wrap: anywhere; margin-top: .75rem; }
-#crop-controls { display: grid; gap: .5rem; margin-top: .75rem; }
+#crop-controls { display: grid; gap: .5rem; min-width: 0; }
 #crop-overview { display: block; width: min(100%, 16.25rem); height: auto; margin-inline: auto; }
 .crop-options { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 #crop-hint { color: var(--muted); font-size: .9375rem; }
@@ -82,13 +82,15 @@ button:enabled:hover, .file-button:hover { border-color: var(--accent); }
 #render-info { font-size: .85rem; overflow-wrap: anywhere; }
 #photo-edit {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: .65rem;
   min-width: 0;
-  margin: .75rem 0 0;
+  margin: 0;
+  padding: .55rem;
 }
 #photo-edit label { display: block; min-width: 0; }
 #photo-edit select, #photo-edit input { width: 100%; margin: 0; }
+#photo-edit select { min-width: 0; padding-inline: .4rem; }
 #photo-edit output { font-variant-numeric: tabular-nums; float: right; }
 
 #region-overlay { position: absolute; inset: 0; pointer-events: none; }
@@ -99,7 +101,7 @@ button:enabled:hover, .file-button:hover { border-color: var(--accent); }
 #crop-position { margin-bottom: 0; }
 #crop-position [data-pan], .zoom-buttons button { min-width: 2.75rem; padding-inline: .45rem; }
 .zoom-control { grid-column: 1 / -1; }
-.zoom-buttons { display: flex; align-items: center; gap: .5rem; }
+.zoom-buttons { display: flex; align-items: center; gap: .25rem; }
 .zoom-buttons input { min-width: 0; flex: 1; }
 #test-dialog {
   width: min(100% - 2rem, 22rem);
@@ -112,3 +114,22 @@ button:enabled:hover, .file-button:hover { border-color: var(--accent); }
 #test-dialog::backdrop { background: rgb(0 0 0 / 65%); }
 #test-dialog form { display: grid; gap: .75rem; }
 #test-dialog .actions { margin-bottom: 0; }
+
+.photo-workspace { display: grid; align-items: start; gap: .75rem; }
+.photo-workspace:has(#crop-controls:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+}
+.photo-workspace:has(#crop-controls:not([hidden])) .preview-display {
+  position: sticky;
+  top: max(.75rem, env(safe-area-inset-top));
+}
+.photo-workspace:has(#crop-controls:not([hidden])) .screen-frame {
+  border-width: clamp(.35rem, 1.4vw, .85rem);
+}
+
+@media (max-width: 27rem) {
+  .photo-workspace:has(#crop-controls:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    gap: .5rem;
+  }
+}
