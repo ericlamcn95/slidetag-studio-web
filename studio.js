@@ -228,7 +228,7 @@ function resizeCrop(bitmap, zoomLevel, previous) {
   return moveCrop({ x, y, side, maxX, maxY, minZoom, zoom: zoomLevel }, 0, 0);
 }
 
-async function preparePhoto(source, signal, name = source.name, preset = 'photo') {
+async function preparePhoto(source, signal, name = source.name, preset = 'portrait') {
   const bitmap = await createImageBitmap(source);
   try {
     const crop = resizeCrop(bitmap, 1);
