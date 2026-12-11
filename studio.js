@@ -228,13 +228,13 @@ function resizeCrop(bitmap, zoomLevel, previous) {
   return moveCrop({ x, y, side, maxX, maxY, minZoom, zoom: zoomLevel }, 0, 0);
 }
 
-async function preparePhoto(source, signal, name = source.name) {
+async function preparePhoto(source, signal, name = source.name, preset = 'photo') {
   const bitmap = await createImageBitmap(source);
   try {
     const crop = resizeCrop(bitmap, 1);
     signal.throwIfAborted();
-    const settings = presetSettings('photo', activeProfile);
-    return { name, source, crop, settings, preset: 'photo', ...await encodeCrop(bitmap, crop, settings, signal) };
+    const settings = presetSettings(preset, activeProfile);
+    return { name, source, crop, settings, preset, ...await encodeCrop(bitmap, crop, settings, signal) };
   } finally {
     bitmap.close();
   }
@@ -539,23 +539,23 @@ controls.photos.addEventListener('change', async () => {
   }
 });
 
-async function addDetailSample() {
+async function addPhotoSample({ url, name, preset }) {
   busy = true;
   renderJob = new AbortController();
   updateControls();
   el('photo-status').textContent = '比較測試相處理效果中…';
   try {
     const source = new Image();
-    source.src = './coffee-test.png';
+    source.src = url;
     await source.decode();
-    const slide = await preparePhoto(source, renderJob.signal, '高細節測試相（咖啡杯）');
+    const slide = await preparePhoto(source, renderJob.signal, name, preset);
     selected = slides.push(slide) - 1;
     el('photo-status').textContent = slide.resolution < SIZE
       ? '已加入測試相，處理解像度已降低以符合容量上限。'
-      : '已加入高細節測試相。';
+      : '已加入' + name + '。';
     deckChanged();
   } catch (error) {
-    el('photo-status').textContent = renderMessage(error, '未能開啟或轉換高細節測試相。');
+    el('photo-status').textContent = renderMessage(error, '未能開啟或轉換測試相。');
   } finally {
     renderJob = undefined;
     busy = false;
@@ -600,8 +600,10 @@ controls.testing.addEventListener('click', () => {
 testDialog.addEventListener('close', () => {
   if (testDialog.returnValue !== 'add' || controls.testing.disabled) return;
   const sample = el('test-image').value;
-  if (sample === 'detail') {
-    addDetailSample();
+  if (sample === 'detail' || sample === 'portrait') {
+    addPhotoSample(sample === 'portrait'
+      ? { url: './portrait-test.jpg', name: '人像測試相（Eileen Collins）', preset: 'portrait' }
+      : { url: './coffee-test.png', name: '高細節測試相（咖啡杯）', preset: 'photo' });
     return;
   }
   const calibration = sample === 'calibration';

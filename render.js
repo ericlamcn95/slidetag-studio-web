@@ -17,7 +17,7 @@ const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
 export const PRESETS = {
   photo: { brightness: 0, contrast: 1, saturation: 1, gamma: 1, strength: 0.85, metric: 'oklab' },
-  portrait: { brightness: 0, contrast: 0.95, saturation: 0.9, gamma: 1.05, strength: 0.75, metric: 'oklab' },
+  portrait: { brightness: 0, contrast: 0.95, saturation: 0.9, gamma: 1.05, strength: 0.75, metric: 'oklab', portraitTone: true },
   vivid: { brightness: 0, contrast: 1.1, saturation: 1.25, gamma: 1, strength: 0.85, metric: 'oklab' },
   graphic: { brightness: 0, contrast: 1, saturation: 1, gamma: 1, strength: 0, metric: 'rgb' },
 };

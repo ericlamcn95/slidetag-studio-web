@@ -140,7 +140,36 @@ function adaptation(light, size, regions) {
   });
 }
 
-function quantize(rgb, size, palette, spatial, { metric, method, strength, lambda }) {
+function portraitReference(rgba, regions) {
+  const reference = new Uint8ClampedArray(rgba);
+  const mask = new Float32Array(SIZE * SIZE);
+  const ramp = (value, low, high) => clamp((value - low) / (high - low), 0, 1);
+  const lightAt = i => luma(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
+  for (let i = 0; i < mask.length; i++) {
+    const offset = i * 4;
+    const r = rgba[offset], g = rgba[offset + 1], b = rgba[offset + 2], alpha = rgba[offset + 3];
+    const light = luma(r, g, b);
+    const x = (i % SIZE + .5) / SIZE;
+    const y = (Math.floor(i / SIZE) + .5) / SIZE;
+    // Soft color-based weighting only. Marking a face limits stronger correction to that area.
+    const marked = regions.some(box => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height);
+    const dx = i % SIZE > 0 && i % SIZE < SIZE - 1 ? lightAt(i + 1) - lightAt(i - 1) : 0;
+    const dy = i >= SIZE && i < mask.length - SIZE ? lightAt(i + SIZE) - lightAt(i - SIZE) : 0;
+    // Back off around high-contrast features such as pupils, glasses and lip outlines.
+    const detail = 1 - .65 * ramp(Math.hypot(dx, dy), 15, 60);
+    const weight = detail * ramp(r - g, 3, 17) * ramp(g - b, 3, 17) * ramp(light, 75, 140) *
+      (1 - ramp(r - b, 78, 115)) * (marked || !regions.length ? 1 : .2) * alpha / 255;
+    mask[i] = weight;
+    // Keep the original luminance and some warm red chroma while removing excess yellow.
+    const tint = Math.min(10, (r - g) * .35);
+    reference[offset] = r + weight * (.65 * (light - r) + tint);
+    reference[offset + 1] = g + weight * (.65 * (light - g) - tint * .2126 / .7152);
+    reference[offset + 2] = b + weight * .65 * (light - b);
+  }
+  return { reference, mask };
+}
+
+function quantize(rgb, size, palette, spatial, portraitMask, { metric, method, strength, lambda }) {
   const linearMode = metric === 'linear';
   const perceptual = metric === 'oklab';
   const work = linearMode ? rgb.map(linear) : rgb.slice();
@@ -149,6 +178,7 @@ function quantize(rgb, size, palette, spatial, { metric, method, strength, lambd
   const lower = [0, 1, 2].map(c => Math.min(...diffusionPalette.map(p => p[c])));
   const higher = [0, 1, 2].map(c => Math.max(...diffusionPalette.map(p => p[c])));
   const penalty = lambda * (linearMode ? .085 : perceptual ? .035 : 6000);
+  const pigmentPenalty = linearMode ? .034 : perceptual ? .014 : 2500;
   const kernel = kernels[method] ?? [];
   const out = new Uint8Array(size * size);
   for (let y = 0; y < size; y++) {
@@ -156,6 +186,7 @@ function quantize(rgb, size, palette, spatial, { metric, method, strength, lambd
     for (let x = step === 1 ? 0 : size - 1; x >= 0 && x < size; x += step) {
       const i = y * size + x;
       const local = spatial[i];
+      const avoidCast = (portraitMask?.[i] ?? 0) * pigmentPenalty;
       const amount = strength * (1 - .18 * local);
       const threshold = method === 'ordered' ? (bayer[(y % 4) * 4 + x % 4] - 7.5) * amount * (linearMode ? .026 : 5.2) : 0;
       const r = clamp(work[i * 3] + threshold, lower[0], higher[0]);
@@ -168,7 +199,8 @@ function quantize(rgb, size, palette, spatial, { metric, method, strength, lambd
       for (let j = 0; j < codes.length; j++) {
         const p = matchPalette[j];
         const score = (a - p[0]) ** 2 + (c - p[1]) ** 2 + (d - p[2]) ** 2 +
-          (previous >= 0 && previous !== codes[j] ? penalty * local : 0);
+          (previous >= 0 && previous !== codes[j] ? penalty * local : 0) +
+          (codes[j] === 2 || codes[j] === 6 ? avoidCast : 0);
         if (score < bestScore) { best = j; bestScore = score; }
       }
       out[i] = codes[best];
@@ -208,8 +240,10 @@ export function renderBest(rgba, options = {}) {
     settings.strength === 0 ? ['floyd'] : METHODS;
   const filters = settings.filter ? FILTERS.filter(f => f === settings.filter) : FILTERS;
   if (!methods.length || !filters.length) throw new RangeError('Invalid rendering option.');
-  const adjusted = prepare(rgba, settings, palette);
-  const score = makeQualityScorer(rgba, SIZE, regions);
+  const portrait = settings.portraitTone ? portraitReference(rgba, regions) : undefined;
+  const reference = portrait?.reference ?? rgba;
+  const adjusted = prepare(reference, settings, palette);
+  const score = makeQualityScorer(reference, SIZE, regions);
   let winner;
   let candidates = 0;
   const evaluate = ({ pixels, ...metadata }) => {
@@ -236,7 +270,7 @@ export function renderBest(rgba, options = {}) {
   if (!profile && !settings.method && !settings.filter) {
     const metricsForSeed = metrics.includes('oklab') ? 'oklab' : metrics[0];
     if (metricsForSeed !== 'linear') {
-      const seed = renderV2(rgba, { ...settings, metric: metricsForSeed });
+      const seed = renderV2(reference, { ...settings, metric: metricsForSeed });
       evaluate({ pixels: seed.pixels, resolution: seed.resolution, strength: seed.strength,
         metric: metricsForSeed, method: 'floyd', filter: 'none', lambda: seed.lambda, seed: true });
     }
@@ -245,10 +279,11 @@ export function renderBest(rgba, options = {}) {
     const input = areaResample(adjusted, SIZE, resolution);
     const light = getLuma(input);
     const spatial = adaptation(light, resolution, regions);
+    const portraitMask = portrait ? areaResample(portrait.mask, SIZE, resolution, 1) : undefined;
     const native = resolution === SIZE;
     let feasible = false;
     const sample = (rgb, metric, method, filter, lambda, strength) =>
-      evaluate({ pixels: expand(quantize(rgb, resolution, palette, spatial, { metric, method, strength, lambda }), resolution),
+      evaluate({ pixels: expand(quantize(rgb, resolution, palette, spatial, portraitMask, { metric, method, strength, lambda }), resolution),
         resolution, metric, method, filter, lambda, strength });
 
     for (const metric of metrics) for (const method of methods) {

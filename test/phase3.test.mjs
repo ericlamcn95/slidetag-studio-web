@@ -145,3 +145,26 @@ test('worker timeout, cancellation and crash recovery start a fresh worker', asy
   assert.equal(starts, 4);
   assert.equal(stops, 3);
 });
+
+test('portrait tone reduces warm cast while retaining facial edge structure', () => {
+  const rgba = fixture();
+  const regions = [{ x: .2, y: .2, width: .45, height: .47 }];
+  const settings = { regions, metric: 'oklab', method: 'floyd', filter: 'none' };
+  const original = renderBest(rgba, settings);
+  const tuned = renderBest(rgba, { ...settings, portraitTone: true });
+  const baseline = processedRgba(original.pixels);
+  const updated = processedRgba(tuned.pixels);
+  const greenBlue = image => {
+    let total = 0;
+    for (let y = 106; y < 129; y++) for (let x = 80; x < 120; x++) {
+      const i = (y * SIZE + x) * 4;
+      total += image[i + 1] - image[i + 2];
+    }
+    return total;
+  };
+  assert.ok(greenBlue(updated) < greenBlue(baseline));
+  const score = makeQualityScorer(rgba, SIZE, regions);
+  assert.ok(score(updated).edge >= .94 * score(baseline).edge);
+  assert.equal(tuned.resolution, SIZE);
+  assert.deepEqual(tuned.pixels, decode(tuned.image));
+});
